@@ -1,0 +1,44 @@
+name: Desktop
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v6
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm package
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a pnpm e2e
+        env:
+          NWKBOX_EXECUTABLE: ${{ github.workspace }}/release/linux-unpacked/nwkbox
+      - if: runner.os == 'Windows'
+        run: pnpm e2e
+        env:
+          NWKBOX_EXECUTABLE: ${{ github.workspace }}/release/win-unpacked/NwkBox.exe
+      - run: node scripts/checksums.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NwkBox-${{ runner.os }}
+          if-no-files-found: error
+          path: |
+            release/*.exe
+            release/*.deb
+            release/*.AppImage
+            release/SHA256SUMS
+            test-results/screenshots/
