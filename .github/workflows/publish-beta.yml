@@ -1,0 +1,69 @@
+name: Publish NwkBox 1.0.0 beta 1
+on:
+  push:
+    branches: ['automation/publish-v1.0.0-beta.1']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'nwkpjt/NwkBox' && github.event.created
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: nwkpjt/NwkBox
+      TAG: v1.0.0-beta.1
+      TARGET: ac4ed9e63edbe03f805800c1aed11ad30552f1a8
+    steps:
+      - name: Verify original archives and all four packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/52384156557" | jq -e '.conclusion == "success" and .head_sha == "e07bd52ab0e474aea870d30d087d8ece787e34b7"'
+          gh api "repos/$GH_REPO/commits/$TARGET" | jq -e '.parents[0].sha == "e07bd52ab0e474aea870d30d087d8ece787e34b7" and all(.files[]; .filename | test("^(docs/|README[.]md$|CHANGELOG[.]md$)"))'
+          mkdir packages
+          verify_archive() {
+            local id="$1" digest="$2"
+            gh api "repos/$GH_REPO/actions/artifacts/$id/zip" > "$id.zip"
+            echo "$digest  $id.zip" | sha256sum -c -
+            unzip -q "$id.zip" 'release/*' -d "$id"
+            (cd "$id/release" && sha256sum --check --strict SHA256SUMS)
+            cat "$id/release/SHA256SUMS" >> packages/SHA256SUMS
+            cp "$id"/release/NwkBox-* packages/
+          }
+          verify_archive 18086543869 1489259f002a6a07084d47d8604bc7d4f48caf255e425fb7bd0cc90544f9fbee
+          verify_archive 18086019685 70dd1789f3dd38e7d07b5dc2f18fc85e74c1fed45dce0c5333a037df682b7387
+          cd packages
+          sha256sum NwkBox-1.0.0-{linux-amd64.deb,linux-x86_64.AppImage,win-x64-portable.exe,win-x64-setup.exe} > ../expected
+          diff -u <(sort ../expected) <(sort SHA256SUMS)
+      - name: Publish verified packages as a prerelease
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          Первая публичная **бета-версия NwkBox** для Windows и Linux x64. Это предварительный выпуск для тестирования. В самом приложении и именах файлов указана версия 1.0.0.
+          
+          ### Какой файл скачать
+          
+          - **Windows с установкой** — `NwkBox-1.0.0-win-x64-setup.exe`.
+          - **Windows Portable** — `NwkBox-1.0.0-win-x64-portable.exe`. Сохраните файл в доступную для записи папку и подтвердите создание профиля рядом с программой.
+          - **Linux Mint, Ubuntu и Debian** — `NwkBox-1.0.0-linux-amd64.deb`.
+          - **Linux AppImage** — `NwkBox-1.0.0-linux-x86_64.AppImage`. Разрешите выполнение файла перед запуском.
+          
+          ### Возможности
+          
+          Подключайте несколько OpenAI-совместимых API, переключайте модели в одном чате и настраивайте параметры каждой модели. Доступны потоковые ответы, ветки переписки, полнотекстовый поиск, пресеты, изображения, чтение PDF и DOCX, экспорт и резервные копии. Интерфейс доступен на русском и английском.
+          
+          ### Что учесть при тестировании
+          
+          - Установщики без цифровой подписи. Контрольные суммы всех четырёх файлов находятся в `SHA256SUMS`.
+          - История и вложения хранятся локально без шифрования. Для ключей предусмотрено отдельное защищённое хранилище.
+          - Автоматические проверки пройдены с локальным тестовым API. Возможности NWKAI.STORE с реальным ключом пока не проверены.
+          
+          [Установка и настройка](https://github.com/nwkpjt/NwkBox/blob/v1.0.0-beta.1/README.md) · [Результаты проверок](https://github.com/nwkpjt/NwkBox/actions/runs/52384156557) · [Сообщить об ошибке](https://github.com/nwkpjt/NwkBox/issues/new)
+          
+          Developed by NWK Project
+          NOTES
+          gh release create "$TAG" --target "$TARGET" --title "NwkBox 1.0.0 — Бета 1" --prerelease --latest=false --notes-file notes.md packages/*
+          gh api "repos/$GH_REPO/releases/tags/$TAG" | jq -e '.prerelease and (.draft == false) and (.assets | length == 5)'
