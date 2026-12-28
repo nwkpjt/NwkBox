@@ -283,4 +283,12 @@ test('desktop onboarding, streaming, persisted branches, IPC, files and recovery
     return { mode: snapshot.value.secrets[id], wrong: incorrect.ok, valid: valid.ok }
   }, owner)
   expect(vault).toEqual({ mode: 'locked', wrong: false, valid: true })
+  await id('composer').fill('first draft')
+  await id('new-chat').click()
+  await id('composer').fill('second draft')
+  const drafts = await page.evaluate(async () => {
+    const state = await window.nwk.app.state()
+    return state.ok ? state.value.chats.map((chat) => chat.draft) : []
+  })
+  expect(drafts).toEqual(expect.arrayContaining(['first draft', 'second draft']))
 })

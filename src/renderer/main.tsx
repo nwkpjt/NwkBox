@@ -83,10 +83,17 @@ function App() {
       params: {},
       modelId: modelId ?? model?.id ?? current.models.find((x) => !x.missing)?.id,
     }
-    if (check(await api.chats.save(record))) {
-      await openChat(id)
+    // Switch the composer in this click handler. A keystroke during IPC must
+    // never update the previous conversation's draft.
+    const saved = api.chats.save(record)
+    update({ ...current, chats: [record, ...current.chats] })
+    const selection = openChat(id)
+    if (!check(await saved)) {
+      await selection
       await refresh()
+      return
     }
+    await selection
   }
   useEffect(() => {
     function shortcuts(e: KeyboardEvent) {
