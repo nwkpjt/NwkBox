@@ -1,0 +1,306 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { createServer, type Server, type RequestListener } from 'node:http'
+import { once } from 'node:events'
+import { buildRequest, classifyError, listModels, stream, validateProvider } from '../src/core'
+import { decodeEvents, parseSSE } from '../src/core/sse'
+import type { Model, Provider, Message } from '../src/shared/types'
+
+const profile: Provider = {
+  id: 'p',
+  name: 'Test',
+  baseUrl: 'http://localhost:9090/api',
+  modelsPath: '/models',
+  maxField: 'max_tokens',
+  includeUsage: false,
+  reasoningFields: ['reasoning_content', 'reasoning'],
+  connectTimeout: 5,
+  firstTimeout: 5,
+  idleTimeout: 5,
+  allowHttp: false,
+}
+const model: Model = {
+  id: 'm',
+  providerId: 'p',
+  apiId: 'wire-model',
+  name: 'Alias',
+  group: '',
+  favorite: false,
+  missing: false,
+  api: {},
+  manual: {},
+  params: {},
+  think: false,
+  disabled: [],
+}
+const message: Message = {
+  id: 'id',
+  chatId: 'chat',
+  role: 'user',
+  text: 'hello',
+  reasoning: '',
+  attachments: [],
+  status: 'completed',
+  createdAt: '',
+  excluded: false,
+}
+const credentials = { key: 'test-key', headers: { 'x-local': 'header-secret' } }
+const signal = new AbortController().signal
+
+let server: Server
+async function serve(listener: RequestListener): Promise<Provider> {
+  server = createServer(listener)
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  const address = server.address()
+  if (!address || typeof address === 'string') throw new Error('test server')
+  return { ...profile, baseUrl: 'http://127.0.0.1:' + address.port + '/api' }
+}
+
+afterEach(() => {
+  server?.closeAllConnections()
+  server?.close()
+})
+
+async function collect<T>(iter: AsyncIterable<T>) {
+  const values = []
+  for await (const value of iter) values.push(value)
+  return values
+}
+
+async function* pieces(text: string) {
+  for (const byte of Buffer.from(text)) yield Uint8Array.of(byte)
+}
+
+function event(text: string) {
+  return 'data: ' + JSON.stringify({ choices: [{ delta: { content: text } }] }) + '\n\n'
+}
+
+describe('SSE', () => {
+  it('reassembles UTF-8, split CRLF, heartbeat and multi-line data', async () => {
+    const raw = ':ping\r\n\r\ndata: {"a":\r\ndata: "привет 🐈"}\r\n\r\ndata: [DONE]\r\n\r\n'
+    expect(await collect(parseSSE(pieces(raw)))).toEqual([{ a: 'привет 🐈' }, '[DONE]'])
+  })
+  it('rejects malformed JSON', async () => {
+    await expect(collect(parseSSE(pieces('data: {\n\n')))).rejects.toMatchObject({ kind: 'protocol' })
+  })
+  it('handles split think markers, optional usage and split credentials', async () => {
+    const input =
+      ['<thi', 'nk>x</th', 'ink>test-', 'key ok'].map(event).join('') +
+      'data: {"choices":[],"usage":{"prompt_tokens":9,"completion_tokens_details":{"reasoning_tokens":3}}}\n\ndata: [DONE]\n\n'
+    const events = await collect(decodeEvents(parseSSE(pieces(input)), [], credentials, true, () => {}))
+    expect(events).toMatchObject([
+      { type: 'reasoning_delta', text: 'x' },
+      { type: 'text_delta', text: '••• ok' },
+      { type: 'usage', input: 9, reasoning: 3 },
+      { type: 'finish', reason: 'done' },
+    ])
+  })
+  it('does not interpret tags by default and accepts finish_reason without sentinel', async () => {
+    const input = event('<think>ok') + 'data: {"choices":[{"finish_reason":"length"}]}\n\n'
+    expect(await collect(decodeEvents(parseSSE(pieces(input)), [], credentials, false, () => {}))).toEqual([
+      { type: 'text_delta', text: '<think>ok' },
+      { type: 'finish', reason: 'length' },
+    ])
+  })
+})
+
+describe('requests', () => {
+  it('uses only explicit options and honors exclusions', () => {
+    const req = buildRequest(profile, model, {}, [message, { ...message, excluded: true }])
+    expect(req.body).toEqual({
+      model: 'wire-model',
+      messages: [{ role: 'user', content: 'hello' }],
+      stream: true,
+    })
+  })
+  it('prioritizes manual capabilities, disables params and protects reserved fields', () => {
+    const req = buildRequest(
+      { ...profile, includeUsage: true, maxField: 'max_completion_tokens' },
+      {
+        ...model,
+        disabled: ['temperature', 'model'],
+        manual: { topP: 'no', reasoning: 'yes' },
+        api: { reasoning: 'no', contextWindow: 8192 },
+      },
+      {
+        temperature: 0,
+        topP: 0.5,
+        maxTokens: 20,
+        effort: 'none',
+        extra: { model: 'x', messages: [], stream: false, seed: 1, Authorization: 'secret', tools: [] },
+      },
+      [message],
+    )
+    expect(req.body).toEqual({
+      model: 'wire-model',
+      messages: [{ role: 'user', content: 'hello' }],
+      stream: true,
+      stream_options: { include_usage: true },
+      max_completion_tokens: 20,
+      reasoning_effort: 'none',
+      seed: 1,
+    })
+    expect(req).toMatchObject({ limit: 8192, output: 20 })
+  })
+  it('extracts text, accounts for images and requires explicit unknown vision consent', () => {
+    const dataUrl = 'data:image/png;base64,eA=='
+    const user = {
+      ...message,
+      attachments: [
+        { id: 'a', name: 'x.md', mime: 'text/plain', size: 2, text: 'hi' },
+        { id: 'b', name: 'y.png', mime: 'image/png', size: 1, dataUrl },
+      ],
+    }
+    expect(() => buildRequest(profile, model, {}, [user])).toThrow('vision')
+    expect(() =>
+      buildRequest(profile, { ...model, manual: { visionInput: 'no' } }, {}, [user], true),
+    ).toThrow('vision')
+    const preview = buildRequest(profile, model, { system: 'spec' }, [user], true)
+    expect(preview.body).toMatchObject({
+      messages: [
+        { role: 'system', content: 'spec' },
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'hello\n\n[x.md]\nhi' },
+            { type: 'image_url', image_url: { url: dataUrl } },
+          ],
+        },
+      ],
+    })
+    expect(preview.estimate).toBeGreaterThan(1024)
+    expect(preview.images).toBe(1)
+    expect(preview.documents).toBeGreaterThan(0)
+  })
+  it.each([
+    'ftp://localhost',
+    'https://x:y@localhost',
+    'https://x/#a',
+    'http://example.org',
+    'http://192.168.1.2',
+    'http://localhost.example.org',
+  ])('rejects %s', (baseUrl) => {
+    expect(() => validateProvider({ ...profile, baseUrl })).toThrow()
+  })
+  it.each(['//bad.host/', 'https://bad.host', '/%2e%2e/models', '../models', '/ok?apikey=foo'])(
+    'rejects models path %s',
+    (modelsPath) => {
+      expect(() => validateProvider({ ...profile, modelsPath })).toThrow()
+    },
+  )
+  it('trims trailing slashes, preserves paths and respects explicit HTTP consent', () => {
+    expect(
+      validateProvider({ ...profile, baseUrl: ' http://192.168.44.1/api/// ', allowHttp: true }).baseUrl,
+    ).toBe('http://192.168.44.1/api')
+  })
+})
+
+describe('loopback integration', () => {
+  it('sends headers and respects custom paths without inferring capabilities', async () => {
+    let request
+    const provider = await serve((req, res) => {
+      request = [req.method, req.url, req.headers.authorization, req.headers['x-local']]
+      res.end(
+        JSON.stringify({
+          data: [
+            { id: 'vision-pro' },
+            { id: 'b', context_length: 12000, capabilities: { visionInput: true } },
+          ],
+        }),
+      )
+    })
+    expect(await listModels({ ...provider, modelsPath: 'custom/list' }, credentials, signal)).toEqual([
+      { id: 'vision-pro', api: {} },
+      { id: 'b', api: { visionInput: 'yes', contextWindow: 12000 } },
+    ])
+    expect(request).toEqual(['GET', '/api/custom/list', 'Bearer test-key', 'header-secret'])
+  })
+  it('accepts ordinary JSON and custom reasoning fields', async () => {
+    let request
+    const provider = await serve(async (req, res) => {
+      const chunks = []
+      for await (const chunk of req) chunks.push(chunk)
+      request = [req.method, req.url, JSON.parse(Buffer.concat(chunks).toString())]
+      res.end(JSON.stringify({ choices: [{ message: { content: 'ok', scratch: 'computation' } }] }))
+    })
+    const body = { model: 'example', stream: false }
+    const values = await collect(
+      stream({ ...provider, reasoningFields: ['scratch'] }, credentials, body, signal),
+    )
+    expect(request).toEqual(['POST', '/api/chat/completions', body])
+    expect(values).toEqual([
+      { type: 'reasoning_delta', text: 'computation' },
+      { type: 'text_delta', text: 'ok' },
+      { type: 'finish', reason: 'stop' },
+    ])
+  })
+  it.each([
+    [400, 'bad_request'],
+    [401, 'auth'],
+    [403, 'forbidden'],
+    [404, 'not_found'],
+    [429, 'rate_limit'],
+    [503, 'server'],
+  ] as const)('maps %i without retries or secrets', async (status, kind) => {
+    let calls = 0
+    const provider = await serve((_req, res) => {
+      calls++
+      res
+        .writeHead(status)
+        .end(JSON.stringify({ error: { message: 'test-key header-secret', param: 'top_p' } }))
+    })
+    const problem = await listModels(provider, credentials, signal).catch(classifyError)
+    expect(problem).toMatchObject({ kind, param: 'top_p' })
+    expect(JSON.stringify(problem)).not.toMatch(/test-key|header-secret/)
+    expect(calls).toBe(1)
+  })
+  it('blocks redirects without second request', async () => {
+    let calls = 0
+    const provider = await serve((_req, res) => {
+      calls++
+      res.writeHead(307, { location: '/other' }).end()
+    })
+    await expect(listModels(provider, credentials, signal)).rejects.toMatchObject({ kind: 'protocol' })
+    expect(calls).toBe(1)
+  })
+  it.each([
+    ['', 'interrupted'],
+    ['data: {"error":{"message":"insufficient_quota"}}\n\n', 'quota'],
+  ])('keeps partial output on terminal failure %s', async (trailer, kind) => {
+    const provider = await serve((_req, res) =>
+      res.writeHead(200, { 'content-type': 'text/event-stream' }).end(event('partial') + trailer),
+    )
+    const iter = stream(provider, credentials, {}, signal)
+    expect((await iter.next()).value).toEqual({ type: 'text_delta', text: 'partial' })
+    await expect(iter.next()).rejects.toMatchObject({ kind })
+  })
+  it('flushes partial secret-prefix matches even when the stream breaks', async () => {
+    const provider = await serve((_req, res) =>
+      res.writeHead(200, { 'content-type': 'text/event-stream' }).end(event('part') + 'data: {}}\n\n'),
+    )
+    const received: string[] = []
+    const read = async () => {
+      for await (const item of stream(provider, credentials, {}, signal)) {
+        if (item.type === 'text_delta') received.push(item.text)
+      }
+    }
+    await expect(read()).rejects.toMatchObject({ kind: 'protocol' })
+    expect(received.join('')).toBe('part')
+  })
+  it('expires first event deadline', async () => {
+    const provider = await serve(() => {})
+    await expect(
+      collect(stream({ ...provider, firstTimeout: 0.1 }, credentials, {}, signal)),
+    ).rejects.toMatchObject({ kind: 'timeout' })
+  })
+  it.each(['aborted', 'timeout'])('handles %s after a token', async (kind) => {
+    const provider = await serve((_req, res) =>
+      res.writeHead(200, { 'content-type': 'text/event-stream' }).write(event('partial')),
+    )
+    const controller = new AbortController()
+    const iter = stream({ ...provider, idleTimeout: 0.1 }, credentials, {}, controller.signal)
+    expect((await iter.next()).value).toMatchObject({ text: 'partial' })
+    if (kind === 'aborted') controller.abort()
+    await expect(iter.next()).rejects.toMatchObject({ kind })
+  })
+})
