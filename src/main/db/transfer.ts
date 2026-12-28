@@ -1,0 +1,215 @@
+import { randomUUID } from 'node:crypto'
+import { chmodSync, lstatSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { z } from 'zod'
+import { validateImage } from '../../core/images'
+import { validateProvider } from '../../core/network'
+import {
+  chatSchema,
+  folderSchema,
+  messageSchema,
+  modelSchema,
+  presetSchema,
+  providerSchema,
+  settingsSchema,
+} from '../../shared/schemas'
+import type { Chat, Message } from '../../shared/types'
+import { migrations } from './migrations'
+import { readMessages, readState } from './read'
+
+export interface Transcript {
+  chat: Chat
+  messages: Message[]
+}
+
+const archiveBytes = 64 * 1024 ** 2
+const snapshotBytes = 256 * 1024 ** 2
+const chatLimit = 10000
+const messageLimit = 100000
+const publicChat = chatSchema.pick({
+  id: true,
+  title: true,
+  updatedAt: true,
+  pinned: true,
+  archived: true,
+  leaf: true,
+})
+const publicMessage = messageSchema.omit({ error: true, provider: true })
+const archiveSchema = z.strictObject({
+  format: z.literal('NwkBox'),
+  version: z.literal(1),
+  chats: z
+    .array(
+      z.strictObject({
+        chat: publicChat,
+        messages: z.array(publicMessage).max(messageLimit),
+      }),
+    )
+    .min(1)
+    .max(chatLimit),
+})
+const snapshotSchema = z.strictObject({
+  settings: settingsSchema,
+  providers: z.array(providerSchema).max(10000),
+  models: z.array(modelSchema).max(100000),
+  presets: z.array(presetSchema).max(10000),
+  folders: z.array(folderSchema).max(chatLimit),
+  chats: z.array(chatSchema).max(chatLimit),
+})
+
+function validateTranscripts(transcripts: Transcript[]) {
+  const chatIds = new Set<string>()
+  const messageIds = new Set<string>()
+  for (const { chat, messages } of transcripts) {
+    if (chatIds.has(chat.id)) throw new Error('duplicate_chat')
+    chatIds.add(chat.id)
+    const seen = new Set<string>()
+    for (const message of messages) {
+      // An earlier parent in the same chat is required, ruling out cycles.
+      if (
+        message.chatId !== chat.id ||
+        messageIds.has(message.id) ||
+        (message.parentId && !seen.has(message.parentId))
+      ) {
+        throw new Error('invalid_tree')
+      }
+      if (messageIds.size >= messageLimit) throw new Error('message_limit')
+      messageIds.add(message.id)
+      seen.add(message.id)
+      if (message.status === 'streaming') message.status = 'interrupted'
+      const files = new Set<string>()
+      for (const file of message.attachments) {
+        if (files.has(file.id)) throw new Error('duplicate_file')
+        files.add(file.id)
+        if (file.dataUrl) {
+          const bytes = Buffer.from(file.dataUrl.split(',')[1], 'base64')
+          if (bytes.length !== file.size || validateImage(bytes) !== file.mime) {
+            throw new Error('invalid_image')
+          }
+        }
+      }
+    }
+    if (chat.leaf && !seen.has(chat.leaf)) throw new Error('invalid_leaf')
+  }
+  return transcripts
+}
+
+export function createArchive(transcripts: Transcript[]) {
+  const chats = validateTranscripts(transcripts).map(({ chat, messages }) => ({
+    chat: publicChat.strip().parse(chat),
+    messages: messages.map((message) => publicMessage.strip().parse(message)),
+  }))
+  const json = JSON.stringify(archiveSchema.parse({ format: 'NwkBox', version: 1, chats }))
+  if (Buffer.byteLength(json) > archiveBytes) throw new Error('archive_too_large')
+  return json
+}
+
+function checkFile(path: string, limit: number) {
+  const stat = lstatSync(path)
+  if (!stat.isFile() || stat.size > limit) throw new Error('file_limit')
+}
+
+export function loadArchive(path: string) {
+  try {
+    checkFile(path, archiveBytes)
+    const { chats } = archiveSchema.parse(JSON.parse(readFileSync(path, 'utf8')))
+    return validateTranscripts(
+      chats.map(({ chat, messages }) => ({
+        chat: { ...chat, params: {}, draft: '' },
+        messages,
+      })),
+    )
+  } catch {
+    throw new Error('invalid_archive')
+  }
+}
+
+export function markdown({ chat, messages }: Transcript) {
+  const byId = new Map(messages.map((message) => [message.id, message]))
+  const blocks: string[] = []
+  let cursor = chat.leaf
+  while (cursor) {
+    const message = byId.get(cursor)
+    if (!message || blocks.length >= messages.length) throw new Error('invalid_tree')
+    const parts = ['## ' + message.role + ' · ' + message.createdAt]
+    if (message.reasoning) parts.push(message.reasoning)
+    parts.push(message.text)
+    for (const file of message.attachments) {
+      parts.push(file.dataUrl ? '![](' + file.dataUrl + ')' : file.name + '\n\n' + file.text)
+    }
+    blocks.push(parts.join('\n\n'))
+    cursor = message.parentId
+  }
+  return ['# ' + chat.title, ...blocks.reverse()].join('\n\n') + '\n'
+}
+
+function validateDestination(database: string, path: string) {
+  const target = join(realpathSync(dirname(path)), basename(path)).toLowerCase()
+  const db = realpathSync(database).toLowerCase()
+  if (target === db || target.startsWith(db + '-') || dirname(target) === join(dirname(db), 'secrets')) {
+    throw new Error('unsafe_destination')
+  }
+}
+
+function atomicWrite(database: string, path: string, write: (temp: string) => void) {
+  validateDestination(database, path)
+  const temp = join(dirname(path), '.nwkbox-' + randomUUID())
+  try {
+    write(temp)
+    renameSync(temp, path)
+  } finally {
+    rmSync(temp, { force: true })
+  }
+}
+
+export function privatelyWrite(database: string, path: string, data: string) {
+  atomicWrite(database, path, (temp) => writeFileSync(temp, data, { flag: 'wx', mode: 0o600, flush: true }))
+}
+
+export function writeSnapshot(db: DatabaseSync, database: string, path: string) {
+  atomicWrite(database, path, (temp) => {
+    const count = (table: 'chats' | 'messages') =>
+      Number(db.prepare('SELECT count(*) AS n FROM ' + table).get()?.n)
+    if (count('chats') > chatLimit || count('messages') > messageLimit) throw new Error('snapshot_too_large')
+    db.prepare('VACUUM INTO ?').run(temp)
+    if (process.platform !== 'win32') chmodSync(temp, 0o600)
+    if (lstatSync(temp).size > snapshotBytes) throw new Error('snapshot_too_large')
+  })
+}
+
+function layout(db: DatabaseSync) {
+  return JSON.stringify(db.prepare('SELECT type,name,sql FROM sqlite_schema ORDER BY type,name').all())
+}
+
+// Copy validated application records only. Never replace the active database
+// with a supplied SQLite file, or run schema SQL from the backup.
+export function readSnapshot(db: DatabaseSync, database: string, path: string) {
+  validateDestination(database, path)
+  checkFile(path, snapshotBytes)
+  const source = new DatabaseSync(path, { readOnly: true })
+  try {
+    source.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN;')
+    if (
+      source.prepare('PRAGMA user_version').get()?.user_version !== migrations.length ||
+      layout(source) !== layout(db) ||
+      source.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok' ||
+      source.prepare('PRAGMA foreign_key_check').get()
+    ) {
+      throw new Error('schema_mismatch')
+    }
+    const state = snapshotSchema.parse(readState(source))
+    for (const provider of state.providers) validateProvider(provider)
+    const transcripts = validateTranscripts(
+      state.chats.map((chat) => ({
+        chat,
+        messages: z.array(messageSchema).max(messageLimit).parse(readMessages(source, chat.id)),
+      })),
+    )
+    return { state, transcripts }
+  } catch {
+    throw new Error('invalid_snapshot')
+  } finally {
+    source.close()
+  }
+}

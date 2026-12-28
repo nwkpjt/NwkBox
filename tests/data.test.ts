@@ -1,0 +1,253 @@
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { afterEach, beforeEach, expect, it } from 'vitest'
+import { Store } from '../src/main/db'
+import { migrations } from '../src/main/db/migrations'
+import type { Chat, Message } from '../src/shared/types'
+
+let root: string
+let store: Store
+let chat: Chat
+let question: Message
+let reply: Message
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), 'nwkbox-data-'))
+  store = new Store(root)
+  chat = {
+    id: randomUUID(),
+    title: 'Первый диалог',
+    draft: 'private draft',
+    params: { system: 'private system' },
+    pinned: false,
+    archived: false,
+    updatedAt: new Date().toISOString(),
+  }
+  question = {
+    id: randomUUID(),
+    chatId: chat.id,
+    role: 'user',
+    createdAt: chat.updatedAt,
+    text: 'Проверка поиска',
+    reasoning: '',
+    excluded: false,
+    status: 'completed',
+    attachments: [{ id: randomUUID(), name: 'notes.md', size: 3, mime: 'text/markdown', text: 'abc' }],
+  }
+  reply = {
+    ...question,
+    id: randomUUID(),
+    role: 'assistant',
+    parentId: question.id,
+    provider: 'private provider',
+    text: 'Hello, world',
+    usage: { input: 15, output: 10 },
+    reasoning: 'r',
+    attachments: [],
+  }
+  chat.leaf = reply.id
+  store.transaction(() => {
+    store.saveChat(chat)
+    store.putMessage(question)
+    store.putMessage(reply)
+  })
+})
+
+afterEach(() => {
+  store.close()
+  rmSync(root, { recursive: true, force: true })
+})
+
+it('persists settings, independent branches, attachment content and interrupted responses', () => {
+  const branch = { ...reply, id: randomUUID(), text: 'partial', status: 'streaming' as const }
+  store.saveSettings({ ...store.state().settings, theme: 'dark' })
+  store.putMessage(branch)
+  store.saveChat({ ...chat, leaf: branch.id })
+  store.close()
+  store = new Store(root)
+  expect(store.messages(chat.id)).toEqual([question, reply, { ...branch, status: 'interrupted' }])
+  expect(store.state().settings.theme).toBe('dark')
+  expect(store.state().chats[0].leaf).toBe(branch.id)
+  if (process.platform !== 'win32') {
+    expect(statSync(root).mode & 0o777).toBe(0o700)
+    expect(statSync(join(root, 'nwkbox.sqlite')).mode & 0o777).toBe(0o600)
+  }
+})
+
+it('indexes Russian prefixes and removes stale FTS rows for edits and deletes', () => {
+  expect(store.search('перв')).toMatchObject([{ chatId: chat.id }])
+  expect(store.search('пров ПОИ')).toMatchObject([{ messageId: question.id }])
+  expect(store.search('""***')).toEqual([])
+  store.putMessage({ ...reply, text: 'replacement' })
+  expect(store.search('world')).toEqual([])
+  expect(store.search('replacement')).toHaveLength(1)
+  store.removeChat(chat.id)
+  expect(store.messages(chat.id)).toEqual([])
+  expect(store.search('replacement')).toEqual([])
+  expect(store.search('диалог')).toEqual([])
+})
+
+it('rejects invalid parent/leaf ownership and rolls back multi-step updates', () => {
+  const id = randomUUID()
+  expect(() => store.saveChat({ ...chat, id })).toThrow()
+  store.saveChat({ ...chat, id, leaf: undefined })
+  expect(() => store.putMessage({ ...reply, id: randomUUID(), chatId: id })).toThrow()
+  expect(() => store.putMessage({ ...reply, parentId: reply.id })).toThrow()
+  expect(() =>
+    store.transaction(() => {
+      store.removeChat(chat.id)
+      store.saveFolder({ id: randomUUID(), name: 'new' })
+      throw new Error('rollback')
+    }),
+  ).toThrow('rollback')
+  expect(store.state().folders).toHaveLength(0)
+  expect(store.search('world')).toHaveLength(1)
+})
+
+it('rebuilds FTS when opening a v1 fixture and refuses newer versions', () => {
+  const file = join(root, 'nwkbox.sqlite')
+  store.close()
+  rmSync(file)
+  const db = new DatabaseSync(file)
+  db.exec(migrations[0])
+  db.exec('PRAGMA user_version=1')
+  db.prepare(
+    `INSERT INTO chats(id,title,updated_at,pinned,archived,draft,params) VALUES(?,?,?,0,0,'','{}')`,
+  ).run(chat.id, chat.title, chat.updatedAt)
+  db.close()
+  store = new Store(root)
+  expect(store.search('диалог')).toHaveLength(1)
+  const invalid = join(root, 'newer')
+  const future = new Store(invalid)
+  future.close()
+  const newer = new DatabaseSync(join(invalid, 'nwkbox.sqlite'))
+  newer.exec('PRAGMA user_version=999')
+  newer.close()
+  expect(() => new Store(invalid)).toThrow('unsupported_schema')
+})
+
+it('rotates secret references on origin changes and restores validated snapshots with fresh bindings', () => {
+  const file = join(root, 'profile.sqlite')
+  const provider = store.state().providers[0]
+  const original = store.secretId(provider.id)
+  store.saveProvider({ ...provider, name: 'test' })
+  expect(store.secretId(provider.id)).toBe(original)
+  expect(() =>
+    store.transaction(() => {
+      store.saveProvider(provider, true)
+      expect(store.secretId(provider.id)).not.toBe(original)
+      throw new Error('failed credential write')
+    }),
+  ).toThrow('failed credential write')
+  expect(store.secretId(provider.id)).toBe(original)
+  store.backup(file)
+  store.saveProvider({ ...provider, baseUrl: 'https://another.example/v1' })
+  expect(store.secretId(provider.id)).not.toBe(original)
+  store.reset()
+  expect(store.state().chats).toEqual([])
+  store.restore(file)
+  expect(store.messages(chat.id)).toEqual([question, reply])
+  expect(store.search('проверка')).toHaveLength(1)
+  expect(store.secretId(provider.id)).not.toBe(original)
+  const malformed = new DatabaseSync(file)
+  malformed.exec('CREATE TABLE extra(data TEXT)')
+  malformed.close()
+  expect(() => store.restore(file)).toThrow('invalid_snapshot')
+  expect(store.messages(chat.id)).toHaveLength(2)
+  expect(() => store.backup(join(root, 'nwkbox.sqlite'))).toThrow('unsafe_destination')
+})
+
+it('exports only the selected branch in Markdown and imports a frozen JSON preview with fresh IDs', () => {
+  store.putMessage({ ...reply, id: randomUUID(), text: 'alternate' })
+  const file = join(root, 'chat.json')
+  store.exportMarkdown(file, chat.id)
+  const markdown = readFileSync(file, 'utf8')
+  expect(markdown).toContain('Hello, world')
+  expect(markdown).not.toContain('alternate')
+  store.exportJSON(file, [chat.id])
+  expect(readFileSync(file, 'utf8')).not.toContain('private')
+  expect(store.previewImport(file)).toEqual([{ id: chat.id, title: chat.title, count: 3 }])
+  writeFileSync(file, '{}')
+  expect(() => store.importChats([randomUUID()])).toThrow()
+  const [id] = store.importChats([chat.id])
+  expect(id).not.toBe(chat.id)
+  const messages = store.messages(id)
+  expect(messages[0].id).not.toBe(question.id)
+  expect(messages[1].parentId).toBe(messages[0].id)
+  expect(messages[2].parentId).toBe(messages[0].id)
+  expect(messages[0].attachments[0].text).toBe('abc')
+  expect(() => store.importChats([chat.id])).toThrow()
+})
+
+it('rejects oversized data, traversal, malformed archives and cross-chat links without writes', () => {
+  const file = join(root, 'chat.json')
+  store.exportJSON(file, [chat.id])
+  const archive = JSON.parse(readFileSync(file, 'utf8'))
+  for (const name of ['../file', '..\\secrets', 'dir/a']) {
+    archive.chats[0].messages[0].attachments[0].name = name
+    writeFileSync(file, JSON.stringify(archive))
+    expect(() => store.previewImport(file)).toThrow('invalid_archive')
+  }
+  archive.chats[0].messages[0].attachments = []
+  archive.chats[0].messages[0].parentId = reply.id
+  writeFileSync(file, JSON.stringify(archive))
+  expect(() => store.previewImport(file)).toThrow('invalid_archive')
+  truncateSync(file, 64 * 1024 ** 2 + 1)
+  expect(() => store.previewImport(file)).toThrow('invalid_archive')
+  expect(store.state().chats).toHaveLength(1)
+})
+
+it('preserves binary image parts through JSON and SQLite while rejecting fake image bytes', () => {
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aZkAAAAASUVORK5CYII='
+  const file = {
+    id: randomUUID(),
+    name: 'pixel.png',
+    size: Buffer.from(png, 'base64').length,
+    mime: 'image/png',
+    dataUrl: 'data:image/png;base64,' + png,
+  }
+  store.putMessage({ ...question, attachments: [file] })
+  const json = join(root, 'image.json')
+  const backup = join(root, 'backup.sqlite')
+  store.exportJSON(json, [chat.id])
+  store.previewImport(json)
+  const [imported] = store.importChats([chat.id])
+  store.backup(backup)
+  store.clearHistory()
+  store.restore(backup)
+  expect(store.messages(imported)[0].attachments[0].dataUrl).toBe(file.dataUrl)
+  writeFileSync(json, readFileSync(json, 'utf8').replace(png, 'x' + png.slice(1)))
+  expect(() => store.previewImport(json)).toThrow('invalid_archive')
+})
+
+it('keeps history after model and folder removal and enforces per-provider unique model IDs', () => {
+  const providerId = store.state().providers[0].id
+  const id = randomUUID()
+  const folderId = randomUUID()
+  const model = {
+    id,
+    providerId,
+    name: 'local',
+    apiId: 'local',
+    group: '',
+    favorite: false,
+    missing: false,
+    manual: {},
+    api: {},
+    params: {},
+    think: false,
+    disabled: [],
+  }
+  store.saveModel(model)
+  expect(() => store.saveModel({ ...model, id: randomUUID() })).toThrow()
+  store.saveFolder({ id: folderId, name: 'personal' })
+  store.saveChat({ ...chat, folderId, modelId: id })
+  store.removeProvider(providerId)
+  store.removeFolder(folderId)
+  expect(store.state().chats[0]).toMatchObject({ modelId: undefined, folderId: undefined })
+  expect(store.state().models).toEqual([])
+  expect(store.messages(chat.id)).toHaveLength(2)
+})
