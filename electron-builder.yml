@@ -1,0 +1,21 @@
+appId: store.nwkai.nwkbox
+productName: NwkBox
+directories:
+  output: release
+files:
+  - dist/**
+  - package.json
+  - "!node_modules/{react,react-dom,react-virtuoso,react-markdown,shiki,lucide-react,@shikijs,@fontsource-variable}/**"
+asar: true
+npmRebuild: false
+linux:
+  target: [AppImage, deb]
+  category: Utility
+  maintainer: NWK Project <253982560+nwkpjt@users.noreply.github.com>
+  artifactName: NwkBox-${version}-linux-${arch}.${ext}
+win:
+  target: [nsis, portable]
+nsis:
+  artifactName: NwkBox-${version}-win-${arch}-setup.${ext}
+portable:
+  artifactName: NwkBox-${version}-win-${arch}-portable.${ext}

@@ -1,0 +1,28 @@
+import {contextBridge,ipcRenderer} from 'electron'
+import type {Bridge,Calls,Update} from '../shared/ipc-contract'
+
+function method<K extends keyof Calls>(channel:K) {
+ return (input:Calls[K][0])=>ipcRenderer.invoke(channel,input)
+}
+const bridge:Bridge={
+ app:{state:method('app.state'),open:method('app.open')},
+ settings:{save:method('settings.save')},
+ providers:{save:method('providers.save'),connect:method('providers.connect'),remove:method('providers.remove')},
+ secrets:{unlock:method('secrets.unlock'),remove:method('secrets.remove')},
+ models:{save:method('models.save'),remove:method('models.remove')},
+ chats:{save:method('chats.save'),remove:method('chats.remove'),search:method('chats.search')},
+ folders:{save:method('folders.save'),remove:method('folders.remove')},
+ presets:{save:method('presets.save'),remove:method('presets.remove')},
+ messages:{list:method('messages.list'),exclude:method('messages.exclude')},
+ generation:{
+  start:method('generation.start'),cancel:method('generation.cancel'),preview:method('generation.preview'),
+  onEvent(callback:(update:Update)=>void){
+    const handle=(_:Electron.IpcRendererEvent,update:Update)=>callback(update)
+    ipcRenderer.on('generation.event',handle)
+    return ()=>ipcRenderer.off('generation.event',handle)
+  }
+ },
+ attachments:{extract:method('attachments.extract')},
+ data:{export:method('data.export'),preview:method('data.preview'),import:method('data.import'),backup:method('data.backup'),restore:method('data.restore'),clear:method('data.clear'),reset:method('data.reset')}
+}
+contextBridge.exposeInMainWorld('nwk',bridge)
