@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os'
 import { once } from 'node:events'
 import type { AddressInfo } from 'node:net'
 
+import { docxFile, pdfFile } from '../fixtures/documents'
+
 const requests: Record<string, unknown>[] = []
 const server = createServer(async (req, res) => {
   if (req.url === '/v1/models') {
@@ -95,6 +97,17 @@ test('desktop onboarding, streaming, persisted branches, IPC, files and recovery
   await launch()
   await id('theme').selectOption('light')
   await shot('setup')
+  const documents = [
+    { name: 'note.pdf', data: Array.from(pdfFile('hello')) },
+    { name: 'note.docx', data: Array.from(await docxFile().generateAsync({ type: 'nodebuffer' })) },
+  ]
+  for (const file of documents) {
+    const result = await page.evaluate(async ({ name, data }) => {
+      const extracted = await window.nwk.attachments.extract({ name, bytes: new Uint8Array(data) })
+      return extracted.ok ? extracted.value.text?.trim() : extracted.error.kind
+    }, file)
+    expect(result).toBe(file.name.endsWith('pdf') ? 'hello' : 'test')
+  }
   await id('continue').click()
   await id('provider').selectOption('new')
   await id('provider-name').fill('Local API')

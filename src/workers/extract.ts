@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { pathToFileURL } from 'node:url'
 import { extname } from 'node:path'
 import { fromBufferPromise } from 'yauzl'
 import { limits, validateImage } from '../core/images'
@@ -41,7 +42,14 @@ async function docx(buffer: Buffer) {
 
 async function pdf(buffer: Buffer) {
   if (!buffer.subarray(0, 5).equals(Buffer.from('%PDF-'))) invalid()
-  const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
+  const { getDocument, GlobalWorkerOptions } = await import('pdfjs-dist/legacy/build/pdf.mjs')
+  // PDF.js treats an Electron utility process as a browser but it has no Web Worker.
+  // Supply its local worker module for in-process parsing inside this isolated process.
+  if (process.parentPort) {
+    GlobalWorkerOptions.workerSrc = pathToFileURL(
+      require.resolve('pdfjs-dist/legacy/build/pdf.worker.mjs'),
+    ).href
+  }
   const task = getDocument({
     data: new Uint8Array(buffer),
     verbosity: 0,
