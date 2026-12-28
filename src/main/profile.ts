@@ -44,7 +44,6 @@ export function profile() {
       if (!lstatSync(root).isDirectory()) throw new Error()
       accessSync(root, constants.R_OK | constants.W_OK)
       app.setPath('userData', root)
-      app.setPath('sessionData', root)
       return { root, portable: !!portableRoot }
     } catch {
       dialog.showErrorBox(

@@ -229,6 +229,7 @@ export const schemas = {
   'generation.start': [send, z.strictObject({ requestId: id, messageId: id })],
   'generation.cancel': [id, empty],
   'generation.preview': [send, preview],
+  'attachments.cancel': [empty, empty],
   'attachments.extract': [
     z.strictObject({ name: label, bytes: z.instanceof(Uint8Array).refine((b) => b.byteLength <= 10485760) }),
     attachmentSchema,

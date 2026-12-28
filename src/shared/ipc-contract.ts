@@ -49,6 +49,7 @@ export interface Calls {
   'generation.start': [Send, { requestId: string; messageId: string }]
   'generation.cancel': [string, void]
   'generation.preview': [Send, Preview]
+  'attachments.cancel': [void, void]
   'attachments.extract': [{ name: string; bytes: Uint8Array }, Attachment]
   'data.export': [{ format: 'markdown' | 'json'; ids: string[] }, boolean]
   'data.preview': [void, Transfer[]]

@@ -28,7 +28,7 @@ const bridge: Bridge = {
       return () => ipcRenderer.off('generation.event', handle)
     },
   },
-  attachments: { extract: method('attachments.extract') },
+  attachments: { cancel: method('attachments.cancel'), extract: method('attachments.extract') },
   data: {
     export: method('data.export'),
     preview: method('data.preview'),

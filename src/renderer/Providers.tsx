@@ -176,7 +176,18 @@ function ProviderEditor({
     setSaved(false)
     setError(undefined)
   }
-  async function submit(connect = false, manualId = '') {
+  async function submit(connect = false, manualId = '', confirmed = false) {
+    const old = state.providers.find((x) => x.id === p.id)
+    if (!confirmed && existing !== 'none' && old && old.baseUrl !== p.baseUrl.trim().replace(/\/+$/, '')) {
+      confirm(
+        t(
+          'При смене адреса сохранённый ключ и заголовки будут удалены. Продолжить?',
+          'Changing the URL removes the saved key and headers. Continue?',
+        ),
+        () => submit(connect, manualId, true),
+      )
+      return
+    }
     setBusy(true)
     setError(undefined)
     try {
@@ -196,7 +207,12 @@ function ProviderEditor({
         }
       }
       const result = await api.providers.save({
-        provider: { ...p, name: p.name.trim(), baseUrl: p.baseUrl.trim() },
+        provider: {
+          ...p,
+          name: p.name.trim(),
+          baseUrl: p.baseUrl.trim(),
+          reasoningFields: p.reasoningFields.filter(Boolean),
+        },
         secret,
       })
       if (!result.ok) {
@@ -207,6 +223,7 @@ function ProviderEditor({
       setHeaders('')
       setPassword('')
       setSaved(true)
+      connection(p.id, false)
       if (connect) {
         const test = await api.providers.connect(p.id)
         connection(p.id, test.ok)

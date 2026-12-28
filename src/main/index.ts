@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, session, safeStorage } from 'electron'
+import { app, BrowserWindow, dialog, safeStorage } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Store } from './db'
@@ -18,8 +18,6 @@ app
     }
     const db = new Store(root)
     const secrets = new Secrets(root, portable, safeStorage)
-    session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
-    session.defaultSession.setPermissionCheckHandler(() => false)
     const win = new BrowserWindow({
       icon: join(__dirname, 'icon.png'),
       width: 1220,
@@ -29,6 +27,7 @@ app
       show: false,
       autoHideMenuBar: true,
       webPreferences: {
+        partition: 'nwkbox',
         preload: join(__dirname, 'preload.cjs'),
         contextIsolation: true,
         nodeIntegration: false,
@@ -38,6 +37,8 @@ app
       },
     })
     const contents = win.webContents
+    contents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+    contents.session.setPermissionCheckHandler(() => false)
     contents.setWindowOpenHandler(() => ({ action: 'deny' }))
     contents.on('will-navigate', (event) => event.preventDefault())
     contents.on('will-redirect', (event) => event.preventDefault())

@@ -118,6 +118,32 @@ export function Feedback({ error }: { error?: Problem }) {
   const t = useT()
   if (!error) return null
   const descriptions: Record<string, string> = {
+    storage: t(
+      'Ошибка записи. Проверьте место на диске и доступ к профилю.',
+      'Storage error. Check disk space and profile permissions.',
+    ),
+    locked: t(
+      'Проверьте пароль хранилища или замените ключ.',
+      'Check the vault password or replace the key.',
+    ),
+    busy: t('Дождитесь завершения текущей операции.', 'Wait for the current operation to finish.'),
+    attachment_limit: t(
+      'Файл превышает лимит размера, текста или разрешения.',
+      'File exceeds the size, text or resolution limit.',
+    ),
+    attachment_empty: t(
+      'Нет извлекаемого текста. Распознавание сканов недоступно.',
+      'No extractable text. Scans require OCR.',
+    ),
+    attachment_format: t('Этот формат не поддерживается.', 'Unsupported file format.'),
+    attachment_invalid: t(
+      'Не удалось прочитать файл. Проверьте формат и содержимое.',
+      'Could not read the file. Check its format and contents.',
+    ),
+    vision_unsupported: t(
+      'Выберите модель с поддержкой изображений или исключите их.',
+      'Choose a model with vision or exclude the images.',
+    ),
     auth: t('Проверьте ключ API.', 'Check your API key.'),
     forbidden: t('Проверьте права доступа к модели.', 'Check your model permissions.'),
     not_found: t(

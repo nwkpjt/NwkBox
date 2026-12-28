@@ -9,7 +9,7 @@ import type { Calls, Result } from '../shared/ipc-contract'
 import type { Model, Problem, Send } from '../shared/types'
 import { schemas, modelSchema, messageSchema, problemSchema } from '../shared/schemas'
 import { Generation, required } from './generation'
-import { extract } from './extract'
+import { extract, cancelExtraction } from './extract'
 
 type Handlers = { [K in keyof Calls]: (input: Calls[K][0]) => Calls[K][1] | Promise<Calls[K][1]> }
 
@@ -17,7 +17,10 @@ function problem(error: unknown): Problem {
   if (error instanceof ProviderError) return classifyError(error)
   if (error instanceof Error && /^(vault_|os_unavailable|corrupt_secret)/.test(error.message))
     return { kind: 'locked', detail: 'Vault' }
-  if (error instanceof Error && /^(invalid_|unsupported_)/.test(error.message))
+  if (
+    error instanceof Error &&
+    /^(invalid_|unsupported_|archive_|snapshot_|unsafe_destination)/.test(error.message)
+  )
     return { kind: 'invalid', detail: 'File' }
   return { kind: 'storage', detail: 'Local data' }
 }
@@ -38,6 +41,7 @@ export function register(win: BrowserWindow, entry: string, db: Store, secrets: 
   })
   const connecting = new Map<string, AbortController>()
   function stop() {
+    cancelExtraction()
     gen.stop()
     for (const c of connecting.values()) c.abort()
     connecting.clear()
@@ -187,6 +191,7 @@ export function register(win: BrowserWindow, entry: string, db: Store, secrets: 
       return gen.start(input)
     },
     'generation.cancel': (id) => gen.cancel(id),
+    'attachments.cancel': cancelExtraction,
     'attachments.extract': extract,
     'data.export': ({ format, ids }) => {
       const path = save(format === 'markdown' ? 'md' : 'json')

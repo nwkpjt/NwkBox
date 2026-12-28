@@ -28,9 +28,13 @@ jobs:
         env:
           NWKBOX_EXECUTABLE: ${{ github.workspace }}/release/linux-unpacked/nwkbox
       - if: runner.os == 'Windows'
-        run: pnpm e2e
-        env:
-          NWKBOX_EXECUTABLE: ${{ github.workspace }}/release/win-unpacked/NwkBox.exe
+        name: Test installed and portable executables
+        run: ./scripts/windows-smoke.ps1
+      - if: runner.os == 'Linux'
+        name: Test AppImage
+        run: |
+          export NWKBOX_EXECUTABLE="$(realpath release/*.AppImage)"
+          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a pnpm e2e
       - run: node scripts/checksums.mjs
       - uses: actions/upload-artifact@v4
         with:

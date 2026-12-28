@@ -10,6 +10,16 @@ import type { Message, Attachment } from '../shared/types'
 import { Brand, CopyText, Dialog, Feedback, Icon, useT } from './ui'
 import { api, useWorkspace } from './workspace'
 
+async function loadHighlighter() {
+  const [web, js] = await Promise.all([import('shiki/bundle/web'), import('shiki/engine/javascript')])
+  return web.createHighlighter({
+    themes: ['github-dark'],
+    langs: [],
+    engine: js.createJavaScriptRegexEngine(),
+  })
+}
+let highlighter: ReturnType<typeof loadHighlighter> | undefined
+
 function Highlight({ children }: { children?: ReactNode }) {
   const child = isValidElement<{ className?: string; children?: string }>(children)
     ? children.props
@@ -20,9 +30,12 @@ function Highlight({ children }: { children?: ReactNode }) {
   useEffect(() => {
     if (!language || text.length > 50000) return
     let active = true
-    import('shiki/bundle/web')
+    highlighter ??= loadHighlighter()
+    highlighter
       .then(async (shiki) => {
-        const result = await shiki.codeToTokens(text, {
+        const lang = language as Parameters<typeof shiki.loadLanguage>[0]
+        await shiki.loadLanguage(lang)
+        const result = shiki.codeToTokens(text, {
           lang: language as Parameters<typeof shiki.codeToTokens>[1]['lang'],
           theme: 'github-dark',
         })

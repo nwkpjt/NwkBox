@@ -335,6 +335,7 @@ export function Conversation({ update, target }: { update?: Update; target?: { m
           break
         }
         const bytes = new Uint8Array(await item.arrayBuffer())
+        if (seq !== extraction.current) return
         const result = await api.attachments.extract({ name: item.name, bytes })
         if (seq !== extraction.current) return
         if (!result.ok) {
@@ -552,6 +553,7 @@ export function Conversation({ update, target }: { update?: Update; target?: { m
                 <button
                   onClick={() => {
                     extraction.current++
+                    void api.attachments.cancel()
                     extract(false)
                   }}
                 >

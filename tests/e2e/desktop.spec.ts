@@ -1,6 +1,6 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { createServer } from 'node:http'
-import { mkdtempSync, rmSync, mkdirSync } from 'node:fs'
+import { mkdtempSync, rmSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { once } from 'node:events'
@@ -35,6 +35,8 @@ const server = createServer(async (req, res) => {
   const body = JSON.parse(Buffer.concat(chunks).toString())
   requests.push(body)
   const prompt = body.messages.at(-1).content
+  if (prompt === 'timeout' && requests.filter((r) => JSON.stringify(r).includes('timeout')).length === 1)
+    return
   if (prompt === 'error') {
     res.writeHead(429, { 'Content-Type': 'application/json' })
     res.end(JSON.stringify({ error: { message: 'Limit reached' } }))
@@ -45,6 +47,7 @@ const server = createServer(async (req, res) => {
   send({ reasoning_content: 'Сравню варианты.' })
   send({ content: 'Сначала определим цель.' })
   if (prompt === 'cancel') return
+  if (prompt === 'timeout') send({ content: '\n\n$E=mc^2$\n\n```js\nconst project = 1\n```\n' })
   setTimeout(() => {
     send({
       content:
@@ -197,4 +200,87 @@ test('desktop onboarding, streaming, persisted branches, IPC, files and recovery
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(2560, 1440))
   await shot('large')
   expect(await app.evaluate(({ app }) => app.getPath('userData'))).toBe(resolve(root))
+  await page.keyboard.press('Escape')
+  const file = join(root, 'archive.json')
+  await app.evaluate(({ dialog }, path) => {
+    dialog.showSaveDialogSync = () => path
+    dialog.showOpenDialogSync = () => [path]
+  }, file)
+  const transfer = await page.evaluate(async () => {
+    const api = window.nwk
+    const current = await api.app.state()
+    if (!current.ok) throw Error(current.error.kind)
+    const id = current.value.chats[0].id
+    const exported = await api.data.export({ format: 'json', ids: [id] })
+    if (!exported.ok) throw Error(exported.error.kind)
+    const preview = await api.data.preview()
+    if (!preview.ok) throw Error(preview.error.kind)
+    const received = await api.data.import([preview.value[0].id])
+    if (!received.ok) throw Error(received.error.kind)
+    const messages = await api.messages.list(received.value[0])
+    if (!messages.ok) throw Error(messages.error.kind)
+    return {
+      count: messages.value.length,
+      files: messages.value.flatMap((m) => m.attachments.map((a) => a.name)),
+    }
+  })
+  expect(transfer).toEqual({ count: 8, files: ['brief.txt', 'dot.png'] })
+  await id('new-chat').click()
+  await expect(id('assistant')).toHaveCount(0)
+  await id('params').click()
+  await id('timeout').fill('1')
+  await id('apply-params').click()
+  await page.keyboard.press('Escape')
+  await id('composer').fill('timeout')
+  await id('send').click()
+  await expect(id('assistant').last()).toContainText('timed out')
+  await page.getByRole('button', { name: 'Retry', exact: true }).click()
+  await id('confirm').click()
+  await expect(page.locator('.snippet code span').first()).toBeVisible()
+  await expect(page.locator('.katex').first()).toBeVisible()
+  await expect(id('assistant').last()).toContainText('Отчёт')
+  await shot('retry')
+  const limit = await page.evaluate(async () => {
+    const api = window.nwk
+    const s = await api.app.state()
+    if (!s.ok) throw Error(s.error.kind)
+    const chat = s.value.chats.find((c) => c.id === s.value.settings.lastChat)!
+    const model = s.value.models.find((m) => m.id === chat.modelId)!
+    await api.models.save({ ...model, manual: { contextWindow: 1 } })
+    return api.generation.start({ chatId: chat.id, text: 'too long', attachments: [] })
+  })
+  expect(limit).toMatchObject({ ok: false, error: { kind: 'context_length' } })
+  const owner = await page.evaluate(async () => {
+    const api = window.nwk
+    const snapshot = await api.app.state()
+    if (!snapshot.ok) throw Error('Profile')
+    const provider = snapshot.value.providers[0]
+    const result = await api.providers.save({
+      provider,
+      secret: {
+        mode: 'vault',
+        password: 'test-password',
+        credentials: { key: 'synthetic-credential-34921', headers: {} },
+      },
+    })
+    if (!result.ok) throw Error(result.error.kind)
+    return provider.id
+  })
+  await app.close()
+  for (const path of [
+    join(root, 'nwkbox.sqlite'),
+    ...readdirSync(join(root, 'secrets')).map((name) => join(root, 'secrets', name)),
+  ]) {
+    expect(readFileSync(path).includes('synthetic-credential-34921')).toBe(false)
+  }
+  await launch()
+  const vault = await page.evaluate(async (id) => {
+    const api = window.nwk
+    const snapshot = await api.app.state()
+    if (!snapshot.ok) throw Error(snapshot.error.kind)
+    const incorrect = await api.secrets.unlock({ id, password: 'wrong' })
+    const valid = await api.secrets.unlock({ id, password: 'test-password' })
+    return { mode: snapshot.value.secrets[id], wrong: incorrect.ok, valid: valid.ok }
+  }, owner)
+  expect(vault).toEqual({ mode: 'locked', wrong: false, valid: true })
 })
