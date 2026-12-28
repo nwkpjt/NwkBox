@@ -1,44 +1,73 @@
-import type {State,SecretMode,Problem,Provider,Credentials,Model,Chat,Settings,Folder,Preset,Message,SearchHit,Send,Preview,Attachment} from './types'
+import type {
+  State,
+  SecretMode,
+  Problem,
+  Provider,
+  Credentials,
+  Model,
+  Chat,
+  Settings,
+  Folder,
+  Preset,
+  Message,
+  SearchHit,
+  Send,
+  Preview,
+  Attachment,
+} from './types'
 
-export type Result<T> = {ok:true;value:T}|{ok:false;error:Problem}
-export type Snapshot = State & {portable:boolean;osAvailable:boolean;secrets:Record<string,SecretMode|'locked'|'none'>;version:string}
-export type Update = {requestId:string; message:Message}
-export type SecretInput = {mode:SecretMode; credentials:Credentials;password?:string}
-export type Transfer = {id:string;title:string;count:number}
+export type Result<T> = { ok: true; value: T } | { ok: false; error: Problem }
+export type Snapshot = State & {
+  portable: boolean
+  osAvailable: boolean
+  secrets: Record<string, SecretMode | 'locked' | 'none'>
+  version: string
+}
+export type Update = { requestId: string; message: Message }
+export type SecretInput = { mode: SecretMode; credentials: Credentials; password?: string }
+export type Transfer = { id: string; title: string; count: number }
 export interface Calls {
   'app.state': [void, Snapshot]
   'app.open': [string, void]
-  'settings.save':[Settings,void]
-  'providers.save':[{provider:Provider;secret?:SecretInput},void]
-  'providers.remove':[string,void]
-  'providers.connect':[string,Model[]]
-  'secrets.unlock':[{id:string;password:string},void]
-  'secrets.remove':[string,void]
-  'models.save':[Model,void]
-  'models.remove':[string,void]
-  'chats.save':[Chat,void]
-  'chats.remove':[string,void]
-  'chats.search':[string,SearchHit[]]
-  'folders.save':[Folder,void]
-  'folders.remove':[string,void]
-  'presets.save':[Preset,void]
-  'presets.remove':[string,void]
-  'messages.list':[string, Message[]]
-  'messages.exclude':[{chatId:string;id:string;excluded:boolean},void]
-  'generation.start':[Send,{requestId:string;messageId:string}]
-  'generation.cancel':[string,void]
-  'generation.preview':[Send,Preview]
-  'attachments.extract':[{name:string;bytes:Uint8Array},Attachment]
-  'data.export':[{format:'markdown'|'json';ids:string[]},boolean]
-  'data.preview':[void,Transfer[]]
-  'data.import':[string[],string[]]
-  'data.backup':[void,boolean]
-  'data.restore':[void,boolean]
-  'data.clear':[void,boolean]
-  'data.reset':[void,boolean]
+  'settings.save': [Settings, void]
+  'providers.save': [{ provider: Provider; secret?: SecretInput }, void]
+  'providers.remove': [string, void]
+  'providers.connect': [string, Model[]]
+  'secrets.unlock': [{ id: string; password: string }, void]
+  'secrets.remove': [string, void]
+  'models.save': [Model, void]
+  'models.remove': [string, void]
+  'chats.save': [Chat, void]
+  'chats.remove': [string, void]
+  'chats.search': [string, SearchHit[]]
+  'folders.save': [Folder, void]
+  'folders.remove': [string, void]
+  'presets.save': [Preset, void]
+  'presets.remove': [string, void]
+  'messages.list': [string, Message[]]
+  'messages.exclude': [{ chatId: string; id: string; excluded: boolean }, void]
+  'generation.start': [Send, { requestId: string; messageId: string }]
+  'generation.cancel': [string, void]
+  'generation.preview': [Send, Preview]
+  'attachments.extract': [{ name: string; bytes: Uint8Array }, Attachment]
+  'data.export': [{ format: 'markdown' | 'json'; ids: string[] }, boolean]
+  'data.preview': [void, Transfer[]]
+  'data.import': [string[], string[]]
+  'data.backup': [void, boolean]
+  'data.restore': [void, boolean]
+  'data.clear': [void, boolean]
+  'data.reset': [void, boolean]
 }
 type Group = keyof Calls extends `${infer G}.${string}` ? G : never
 export type Bridge = {
- [G in Group]:{[K in keyof Calls as K extends `${G}.${infer M}`?M:never]:(input:Calls[K][0])=>Promise<Result<Calls[K][1]>>}
-} & {generation:{onEvent:(callback:(event:Update)=>void)=>()=>void}}
-declare global { interface Window {nwk:Bridge} }
+  [G in Group]: {
+    [K in keyof Calls as K extends `${G}.${infer M}` ? M : never]: (
+      input: Calls[K][0],
+    ) => Promise<Result<Calls[K][1]>>
+  }
+} & { generation: { onEvent: (callback: (event: Update) => void) => () => void } }
+declare global {
+  interface Window {
+    nwk: Bridge
+  }
+}

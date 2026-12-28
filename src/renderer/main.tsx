@@ -1,0 +1,231 @@
+import { useEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { PanelLeftOpen, PlugZap, SquarePen } from 'lucide-react'
+import '@fontsource-variable/manrope'
+import './style.css'
+import type { Chat, Problem, Settings } from '../shared/types'
+import type { Result, Snapshot, Update } from '../shared/ipc-contract'
+import { api, WorkspaceContext, type Tab } from './workspace'
+import { Locale, Brand, Dialog, Feedback, Icon, type Translate } from './ui'
+import { Welcome } from './Providers'
+import { Preferences } from './Settings'
+import { Sidebar } from './Sidebar'
+import { Conversation } from './Conversation'
+
+function App() {
+  const [state, setState] = useState<Snapshot>()
+  const latest = useRef<Snapshot>(undefined)
+  const [tab, setup] = useState<Tab>()
+  const [error, fail] = useState<Problem>()
+  const [ask, prompt] = useState<{ label: string; action: () => void }>()
+  const [connected, connect] = useState(new Set<string>())
+  const [collapsed, collapse] = useState(window.innerWidth < 760)
+  const [requests, setRequests] = useState<Record<string, Update>>({})
+  const [target, jump] = useState<{ id: string; messageId: string }>()
+  const t: Translate = (ru, en) => (state?.settings.lang === 'en' ? en : ru)
+  function check<T>(result: Result<T>): result is { ok: true; value: T } {
+    if (!result.ok) fail(result.error)
+    return result.ok
+  }
+  function update(snapshot: Snapshot) {
+    latest.current = snapshot
+    setState(snapshot)
+    document.documentElement.dataset.theme = snapshot.settings.theme
+    document.documentElement.lang = snapshot.settings.lang
+  }
+  async function refresh() {
+    const result = await api.app.state()
+    if (check(result)) update(result.value)
+  }
+  useEffect(() => {
+    refresh()
+    return api.generation.onEvent((event) => {
+      const id = event.message.chatId
+      setRequests((old) => {
+        const next = { ...old }
+        if (event.message.status === 'streaming') next[id] = event
+        else delete next[id]
+        return next
+      })
+      if (event.message.status !== 'streaming') refresh()
+    })
+  }, [])
+  const chat = state?.chats.find((c) => c.id === state.settings.lastChat) ?? state?.chats[0]
+  const model = state?.models.find((x) => x.id === chat?.modelId)
+  async function settings(patch: Partial<Settings>) {
+    const merged = { ...latest.current!.settings, ...patch }
+    update({ ...latest.current!, settings: merged })
+    if (!check(await api.settings.save(merged))) await refresh()
+  }
+  async function saveChat(patch: Partial<Chat>) {
+    const current = latest.current!
+    const previous = current.chats.find((x) => x.id === chat?.id)
+    if (!previous) return
+    const next = { ...previous, ...patch }
+    update({ ...current, chats: current.chats.map((x) => (x.id === next.id ? next : x)) })
+    if (!check(await api.chats.save(next))) await refresh()
+  }
+  async function openChat(id: string, messageId?: string) {
+    jump(messageId ? { id, messageId } : undefined)
+    if (window.innerWidth < 760) collapse(true)
+    await settings({ lastChat: id })
+  }
+  async function newChat(modelId?: string) {
+    const id = crypto.randomUUID()
+    const current = latest.current!
+    const record: Chat = {
+      id,
+      title: t('Новый чат', 'New chat'),
+      updatedAt: new Date().toISOString(),
+      pinned: false,
+      archived: false,
+      draft: '',
+      params: {},
+      modelId: modelId ?? model?.id ?? current.models.find((x) => !x.missing)?.id,
+    }
+    if (check(await api.chats.save(record))) {
+      await openChat(id)
+      await refresh()
+    }
+  }
+  useEffect(() => {
+    function shortcuts(e: KeyboardEvent) {
+      if (
+        !state?.settings.onboarded ||
+        document.querySelector('dialog[open]') ||
+        !(e.ctrlKey || e.metaKey) ||
+        e.shiftKey ||
+        e.altKey
+      )
+        return
+      switch (e.code) {
+        case 'KeyN':
+          newChat()
+          break
+        case 'KeyK':
+          collapse(false)
+          requestAnimationFrame(() => document.getElementById('search')?.focus())
+          break
+        case 'Comma':
+          setup('providers')
+          break
+        case 'KeyM':
+          document.getElementById('model')?.click()
+          break
+        case 'KeyL':
+          document.getElementById('composer')?.focus()
+          break
+        default:
+          return
+      }
+      e.preventDefault()
+    }
+    window.addEventListener('keydown', shortcuts)
+    return () => window.removeEventListener('keydown', shortcuts)
+  })
+  if (!state)
+    return (
+      <div className="center">
+        <Brand size={46} />
+        {error ? <Feedback error={error} /> : <span>NwkBox</span>}
+      </div>
+    )
+  const connection = (id: string, status: boolean) =>
+    connect((old) => {
+      const next = new Set(old)
+      if (status) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  return (
+    <Locale.Provider value={state.settings.lang}>
+      <WorkspaceContext.Provider
+        value={{
+          state,
+          chat,
+          model,
+          connected,
+          connection,
+          refresh,
+          settings,
+          saveChat,
+          newChat,
+          openChat,
+          setup,
+          check,
+          fail,
+          confirm: (label, action) => prompt({ label, action }),
+        }}
+      >
+        {!state.settings.onboarded ? (
+          <Welcome />
+        ) : (
+          <div className="workspace">
+            {!collapsed && <Sidebar collapse={() => collapse(true)} />}
+            <main className="main">
+              {collapsed && (
+                <Icon
+                  className="icon expand"
+                  label={t('Развернуть панель', 'Show sidebar')}
+                  onClick={() => collapse(false)}
+                >
+                  <PanelLeftOpen />
+                </Icon>
+              )}
+              {chat ? (
+                <Conversation
+                  key={chat.id}
+                  update={requests[chat.id]}
+                  target={target?.id === chat.id ? target : undefined}
+                />
+              ) : (
+                <div className="center">
+                  <Brand size={44} />
+                  <h1>{t('Начните разговор', 'Start a conversation')}</h1>
+                  {state.models.length ? (
+                    <button className="primary" onClick={() => newChat()}>
+                      <SquarePen />
+                      {t('Новый чат', 'New chat')}
+                    </button>
+                  ) : (
+                    <button className="primary" onClick={() => setup('providers')}>
+                      <PlugZap />
+                      {t('Подключить провайдера', 'Connect provider')}
+                    </button>
+                  )}
+                </div>
+              )}
+            </main>
+            {tab && <Preferences tab={tab} close={() => setup(undefined)} />}
+          </div>
+        )}
+        {ask && (
+          <Dialog title={ask.label} close={() => prompt(undefined)}>
+            <div className="row flow end">
+              <button onClick={() => prompt(undefined)}>{t('Отмена', 'Cancel')}</button>
+              <button
+                className="primary"
+                data-testid="confirm"
+                onClick={() => {
+                  prompt(undefined)
+                  ask.action()
+                }}
+              >
+                {t('Подтвердить', 'Confirm')}
+              </button>
+            </div>
+          </Dialog>
+        )}
+        {error && (
+          <Dialog title={t('Ошибка', 'Error')} close={() => fail(undefined)}>
+            <div className="flow">
+              <Feedback error={error} />
+            </div>
+          </Dialog>
+        )}
+      </WorkspaceContext.Provider>
+    </Locale.Provider>
+  )
+}
+
+createRoot(document.getElementById('root')!).render(<App />)

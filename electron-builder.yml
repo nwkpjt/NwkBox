@@ -9,11 +9,13 @@ files:
 asar: true
 npmRebuild: false
 linux:
+  icon: dist/icon.png
   target: [AppImage, deb]
   category: Utility
   maintainer: NWK Project <253982560+nwkpjt@users.noreply.github.com>
   artifactName: NwkBox-${version}-linux-${arch}.${ext}
 win:
+  icon: dist/icon.png
   target: [nsis, portable]
 nsis:
   artifactName: NwkBox-${version}-win-${arch}-setup.${ext}

@@ -1,0 +1,152 @@
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
+import type { ButtonHTMLAttributes, ReactNode } from 'react'
+import { Check, Copy, X } from 'lucide-react'
+import type { Problem } from '../shared/types'
+
+export const Locale = createContext<'ru' | 'en'>('ru')
+export type Translate = (ru: string, en: string) => string
+export function useT(): Translate {
+  const lang = useContext(Locale)
+  return (ru, en) => (lang === 'ru' ? ru : en)
+}
+
+export function Brand({ size = 28 }: { size?: number }) {
+  return (
+    <svg aria-hidden width={size} height={size} viewBox="0 0 32 32" fill="currentColor" className="brand">
+      <path d="M16 1 30 8 16 15 2 8Z M2 12 16 19 30 12 30 17 16 24 2 17Z M2 21 16 28 30 21 30 24 16 31 2 24Z" />
+    </svg>
+  )
+}
+
+export function Blueprint() {
+  return (
+    <svg aria-hidden viewBox="0 0 320 360" className="blueprint" fill="none">
+      <defs>
+        <pattern id="grid" width="40" height="20" patternUnits="userSpaceOnUse">
+          <path d="M0 0 40 20M0 20 40 0" stroke="#82d4c9" strokeWidth=".5" opacity=".22" />
+        </pattern>
+      </defs>
+      <rect width="320" height="360" fill="url(#grid)" />
+      <path d="M40 40V320M160 0V360M280 40V320" stroke="#64cec2" strokeDasharray="3 6" />
+      {[2, 1, 0].map((i) => (
+        <g transform={'translate(0 ' + i * 60 + ')'} key={i} stroke="#9de8d9" strokeLinejoin="round">
+          <path d="M40 100 160 40 280 100 280 124 160 184 40 124Z" fill="#103a3f" />
+          <path d="M160 160 280 100 280 124 160 184Z" fill="#22726f" />
+          <path d="M40 100 160 40 280 100 160 160Z" fill={['#9de8d9', '#2b877f', '#236a6a'][i]} />
+          <path d="M55 119 88 135" strokeWidth="2" />
+          <circle cx="105" cy="143" r="2" fill="#9de8d9" />
+        </g>
+      ))}
+      <path
+        d="M104 100 160 72 216 100 160 128Z M124 100 160 82 196 100 160 118Z"
+        fillRule="evenodd"
+        fill="#103a3f"
+      />
+    </svg>
+  )
+}
+
+export function Icon({
+  label,
+  children,
+  ...props
+}: ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
+  return (
+    <button type="button" className="icon" aria-label={label} title={label} {...props}>
+      {children}
+    </button>
+  )
+}
+
+export function CopyText({ value }: { value: string }) {
+  const t = useT()
+  const [done, setDone] = useState(false)
+  return (
+    <Icon
+      label={done ? t('Скопировано', 'Copied') : t('Копировать', 'Copy')}
+      onClick={async () => {
+        await navigator.clipboard.writeText(value)
+        setDone(true)
+        setTimeout(() => setDone(false), 1800)
+      }}
+    >
+      {done ? <Check /> : <Copy />}
+    </Icon>
+  )
+}
+
+export function Dialog({
+  title,
+  close,
+  children,
+  style = '',
+}: {
+  title: string
+  close: () => void
+  children: ReactNode
+  style?: string
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const t = useT()
+  useEffect(() => {
+    const target = ref.current!
+    target.showModal()
+    return () => target.close()
+  }, [])
+  return (
+    <dialog
+      className={style}
+      ref={ref}
+      aria-label={title}
+      onCancel={(event) => {
+        event.preventDefault()
+        close()
+      }}
+    >
+      <header>
+        <h2>{title}</h2>
+        <Icon label={t('Закрыть', 'Close')} onClick={close}>
+          <X />
+        </Icon>
+      </header>
+      {children}
+    </dialog>
+  )
+}
+
+export function Feedback({ error }: { error?: Problem }) {
+  const t = useT()
+  if (!error) return null
+  const descriptions: Record<string, string> = {
+    auth: t('Проверьте ключ API.', 'Check your API key.'),
+    forbidden: t('Проверьте права доступа к модели.', 'Check your model permissions.'),
+    not_found: t(
+      'Проверьте адрес, путь /v1 и ID модели. Можно добавить ID вручную.',
+      'Check the URL, /v1 path and model ID. You can enter a model ID manually.',
+    ),
+    rate_limit: t('Достигнут лимит запросов. Повторите позже.', 'Rate limit reached. Try again later.'),
+    quota: t('Проверьте квоту у провайдера.', 'Check your provider quota.'),
+    context_length: t(
+      'Уменьшите вложения или исключите часть сообщений.',
+      'Reduce attachments or exclude some messages.',
+    ),
+    bad_request: t('Проверьте параметры запроса.', 'Check request parameters.'),
+    server: t('Ошибка провайдера. Повторите позже.', 'Provider error. Try again later.'),
+    network: t('Проверьте адрес и соединение.', 'Check the URL and your connection.'),
+    tls: t('Проверьте сертификат сервера.', 'Check the server certificate.'),
+    timeout: t('Истекло время ожидания. Увеличьте таймаут.', 'Request timed out. Increase the timeout.'),
+    aborted: t('Запрос отменён.', 'Request cancelled.'),
+    protocol: t('Проверьте совместимость API.', 'Check API compatibility.'),
+  }
+  return (
+    <div className="error" role="alert">
+      {descriptions[error.kind] || t('Проверьте данные.', 'Check your input.')}
+      {error.detail && (
+        <details>
+          <summary>{t('Подробнее', 'Details')}</summary>
+          {error.detail}
+        </details>
+      )}
+    </div>
+  )
+}

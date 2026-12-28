@@ -1,0 +1,265 @@
+import { app, dialog, ipcMain, shell, type BrowserWindow } from 'electron'
+import { randomUUID } from 'node:crypto'
+import { classifyError, listModels, validateProvider } from '../core'
+import { ProviderError } from '../core/errors'
+import { validateImage } from '../core/images'
+import type { Store } from './db'
+import type { Secrets } from './secrets'
+import type { Calls, Result } from '../shared/ipc-contract'
+import type { Model, Problem, Send } from '../shared/types'
+import { schemas, modelSchema, messageSchema, problemSchema } from '../shared/schemas'
+import { Generation, required } from './generation'
+import { extract } from './extract'
+
+type Handlers = { [K in keyof Calls]: (input: Calls[K][0]) => Calls[K][1] | Promise<Calls[K][1]> }
+
+function problem(error: unknown): Problem {
+  if (error instanceof ProviderError) return classifyError(error)
+  if (error instanceof Error && /^(vault_|os_unavailable|corrupt_secret)/.test(error.message))
+    return { kind: 'locked', detail: 'Vault' }
+  if (error instanceof Error && /^(invalid_|unsupported_)/.test(error.message))
+    return { kind: 'invalid', detail: 'File' }
+  return { kind: 'storage', detail: 'Local data' }
+}
+function checkFiles(input: Send) {
+  for (const file of input.attachments) {
+    if (!file.dataUrl) continue
+    const bytes = Buffer.from(file.dataUrl.split(',')[1], 'base64')
+    if (bytes.length !== file.size || validateImage(bytes) !== file.mime)
+      throw new ProviderError('attachment_invalid', 'Image')
+  }
+}
+
+export function register(win: BrowserWindow, entry: string, db: Store, secrets: Secrets, portable: boolean) {
+  const contents = win.webContents
+  const gen = new Generation(db, secrets, ({ requestId, message }) => {
+    if (!contents.isDestroyed() && contents.getURL() === entry)
+      contents.send('generation.event', { requestId, message: messageSchema.parse(message) })
+  })
+  const connecting = new Map<string, AbortController>()
+  function stop() {
+    gen.stop()
+    for (const c of connecting.values()) c.abort()
+    connecting.clear()
+  }
+  function confirm(ru: string, en: string, detail = '') {
+    const russian = db.state().settings.lang === 'ru'
+    return (
+      dialog.showMessageBoxSync(win, {
+        type: 'question',
+        message: russian ? ru : en,
+        detail,
+        buttons: russian ? ['Отмена', 'Продолжить'] : ['Cancel', 'Continue'],
+        defaultId: 0,
+        cancelId: 0,
+      }) === 1
+    )
+  }
+  function choose(extension: string) {
+    return dialog.showOpenDialogSync(win, {
+      properties: ['openFile'],
+      filters: [{ name: 'NwkBox', extensions: [extension] }],
+    })?.[0]
+  }
+  function save(extension: string) {
+    return dialog.showSaveDialogSync(win, {
+      defaultPath: 'NwkBox-' + new Date().toISOString().slice(0, 10) + '.' + extension,
+      filters: [{ name: 'NwkBox', extensions: [extension] }],
+    })
+  }
+  function idle() {
+    gen.assertIdle()
+    if (connecting.size) throw new ProviderError('busy', 'Connection')
+  }
+  const handlers: Handlers = {
+    'app.state': () => {
+      const state = db.state()
+      const statuses = Object.fromEntries(
+        state.providers.map((p) => [p.id, secrets.status(db.secretId(p.id))]),
+      )
+      return {
+        ...state,
+        secrets: statuses,
+        portable,
+        osAvailable: secrets.osAvailable,
+        version: app.getVersion(),
+      }
+    },
+    'app.open': async (href) => {
+      const url = new URL(href)
+      if (url.username || url.password || !['http:', 'https:'].includes(url.protocol))
+        throw new ProviderError('invalid', 'URL')
+      if (confirm('Открыть ссылку в браузере?', 'Open link in your browser?', url.href))
+        await shell.openExternal(url.href)
+    },
+    'settings.save': (input) => db.saveSettings(input),
+    'providers.save': ({ provider, secret }) => {
+      const normalized = validateProvider(provider)
+      const old = db.state().providers.find((p) => p.id === provider.id)
+      const previous = old && db.secretId(provider.id)
+      connecting.get(provider.id)?.abort()
+      let allocated: string | undefined
+      try {
+        db.transaction(() => {
+          db.saveProvider(normalized, Boolean(secret))
+          if (secret) {
+            allocated = db.secretId(provider.id)
+            secrets.set(allocated, secret.credentials, secret.mode, secret.password)
+          }
+        })
+      } catch (error) {
+        if (allocated && allocated !== previous) secrets.remove(allocated)
+        throw error
+      }
+      if (previous && previous !== db.secretId(provider.id)) secrets.remove(previous)
+    },
+    'providers.remove': (id) => {
+      connecting.get(id)?.abort()
+      const key = db.secretId(id)
+      db.removeProvider(id)
+      secrets.remove(key)
+    },
+    'providers.connect': async (id) => {
+      if (connecting.has(id)) throw new ProviderError('busy', 'Connection')
+      const provider = required(db.state().providers.find((p) => p.id === id))
+      const controller = new AbortController()
+      connecting.set(id, controller)
+      try {
+        const found = await listModels(provider, secrets.get(db.secretId(id)), controller.signal)
+        if (controller.signal.aborted) throw new ProviderError('aborted', 'Connection')
+        const known = db.state().models.filter((m) => m.providerId === id)
+        const index = new Map(known.map((m) => [m.apiId, m]))
+        const models: Model[] = found.map(({ id: apiId, api }) => {
+          const previous = index.get(apiId)
+          index.delete(apiId)
+          return modelSchema.parse({
+            id: randomUUID(),
+            providerId: id,
+            apiId,
+            name: apiId,
+            group: '',
+            favorite: false,
+            manual: {},
+            params: {},
+            think: false,
+            disabled: [],
+            ...previous,
+            missing: false,
+            api,
+          })
+        })
+        db.transaction(() => {
+          for (const model of models) db.saveModel(model)
+          for (const missing of index.values()) db.saveModel({ ...missing, missing: true })
+        })
+        return models
+      } finally {
+        connecting.delete(id)
+      }
+    },
+    'secrets.unlock': ({ id, password }) => secrets.unlock(db.secretId(id), password),
+    'secrets.remove': (id) => secrets.remove(db.secretId(id)),
+    'models.save': (input) => {
+      const previous = db.state().models.find((m) => m.id === input.id)
+      if (previous && previous.providerId !== input.providerId) throw new ProviderError('invalid', 'Provider')
+      db.saveModel({ ...input, api: previous?.apiId === input.apiId ? previous.api : {} })
+    },
+    'models.remove': (id) => db.removeModel(id),
+    'chats.save': (input) => db.saveChat(input),
+    'chats.remove': (id) => {
+      gen.assertIdle(id)
+      db.removeChat(id)
+    },
+    'chats.search': (input) => db.search(input),
+    'folders.save': (input) => db.saveFolder(input),
+    'folders.remove': (id) => db.removeFolder(id),
+    'presets.save': (input) => db.savePreset(input),
+    'presets.remove': (id) => db.removePreset(id),
+    'messages.list': (id) => db.messages(id),
+    'messages.exclude': ({ chatId, id, excluded }) => {
+      const message = required(db.messages(chatId).find((m) => m.id === id))
+      if (message.status === 'streaming') throw new ProviderError('busy', 'Generation')
+      db.putMessage({ ...message, excluded })
+    },
+    'generation.preview': (input) => gen.prepare(input, true).request,
+    'generation.start': (input) => {
+      checkFiles(input)
+      return gen.start(input)
+    },
+    'generation.cancel': (id) => gen.cancel(id),
+    'attachments.extract': extract,
+    'data.export': ({ format, ids }) => {
+      const path = save(format === 'markdown' ? 'md' : 'json')
+      if (!path) return false
+      if (format === 'markdown') db.exportMarkdown(path, ids[0])
+      else db.exportJSON(path, ids)
+      return true
+    },
+    'data.preview': () => {
+      const path = choose('json')
+      return path ? db.previewImport(path) : []
+    },
+    'data.import': (ids) => db.importChats(ids),
+    'data.backup': () => {
+      const path = save('sqlite')
+      if (!path) return false
+      db.backup(path)
+      return true
+    },
+    'data.restore': () => {
+      idle()
+      const path = choose('sqlite')
+      if (
+        !path ||
+        !confirm(
+          'Заменить данные профиля и удалить текущие ключи?',
+          'Replace profile data and remove current keys?',
+          path,
+        )
+      )
+        return false
+      db.restore(path)
+      secrets.reset()
+      return true
+    },
+    'data.clear': () => {
+      idle()
+      if (!confirm('Удалить все чаты и вложения?', 'Remove all chats and attachments?')) return false
+      db.clearHistory()
+      return true
+    },
+    'data.reset': () => {
+      idle()
+      if (!confirm('Удалить все данные профиля и ключи?', 'Remove all profile data and keys?')) return false
+      db.reset()
+      secrets.reset()
+      return true
+    },
+  }
+  function bind<K extends keyof Calls>(channel: K) {
+    const [input, output] = schemas[channel]
+    ipcMain.handle(channel, async (event, payload): Promise<Result<Calls[K][1]>> => {
+      if (
+        event.sender !== contents ||
+        event.senderFrame !== contents.mainFrame ||
+        event.senderFrame.url !== entry
+      )
+        return { ok: false, error: { kind: 'invalid', detail: 'Origin' } }
+      try {
+        const parsed = input.safeParse(payload)
+        if (!parsed.success)
+          return {
+            ok: false,
+            error: { kind: 'invalid', detail: channel + ' ' + parsed.error.issues[0].path.join('.') },
+          }
+        const result = await handlers[channel](parsed.data as Calls[K][0])
+        return { ok: true, value: output.parse(result) as Calls[K][1] }
+      } catch (error) {
+        const checked = problemSchema.safeParse(problem(error))
+        return { ok: false, error: checked.success ? checked.data : { kind: 'invalid', detail: channel } }
+      }
+    })
+  }
+  for (const key of Object.keys(handlers) as (keyof Calls)[]) bind(key)
+  return stop
+}

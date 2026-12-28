@@ -1,0 +1,200 @@
+import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
+import { createServer } from 'node:http'
+import { mkdtempSync, rmSync, mkdirSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { once } from 'node:events'
+import type { AddressInfo } from 'node:net'
+
+const requests: Record<string, unknown>[] = []
+const server = createServer(async (req, res) => {
+  if (req.url === '/v1/models') {
+    res.setHeader('content-type', 'application/json')
+    res.end(
+      JSON.stringify({
+        data: [
+          {
+            id: 'Atlas',
+            capabilities: { visionInput: true, reasoning: true },
+            reasoning_efforts: ['low', 'high'],
+            context_length: 16384,
+          },
+          { id: 'Boreal' },
+        ],
+      }),
+    )
+    return
+  }
+  if (req.url !== '/v1/chat/completions') {
+    res.writeHead(404)
+    res.end()
+    return
+  }
+  const chunks = []
+  for await (const chunk of req) chunks.push(chunk)
+  const body = JSON.parse(Buffer.concat(chunks).toString())
+  requests.push(body)
+  const prompt = body.messages.at(-1).content
+  if (prompt === 'error') {
+    res.writeHead(429, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({ error: { message: 'Limit reached' } }))
+    return
+  }
+  res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+  const send = (delta: object) => res.write('data: ' + JSON.stringify({ choices: [{ delta }] }) + '\n\n')
+  send({ reasoning_content: 'Сравню варианты.' })
+  send({ content: 'Сначала определим цель.' })
+  if (prompt === 'cancel') return
+  setTimeout(() => {
+    send({
+      content:
+        '\\n\\n| Этап | Результат |\\n| --- | --- |\\n| Анализ | Список задач |\\n| Проверка | Отчёт |'.replaceAll(
+          '\\n',
+          '\n',
+        ),
+    })
+    res.end('data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":21}}\n\ndata: [DONE]\n\n')
+  }, 450)
+})
+let app: ElectronApplication
+let page: Page
+let root: string
+const id = (key: string) => page.getByTestId(key)
+async function launch() {
+  const executablePath = process.env.NWKBOX_EXECUTABLE
+  app = await electron.launch({
+    executablePath,
+    args: [...(executablePath ? [] : ['.']), '--user-data-dir=' + root, '--password-store=basic'],
+  })
+  page = await app.firstWindow()
+  page.on('pageerror', (e) => console.error(e.name, e.message))
+  await page.waitForLoadState('domcontentloaded')
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1366, 768))
+}
+async function shot(name: string) {
+  const dir = process.env.NWKBOX_SCREENSHOTS ?? 'test-results/screenshots'
+  mkdirSync(dir, { recursive: true })
+  await page.evaluate(() => document.fonts.ready.then(() => true))
+  await page.screenshot({ path: join(dir, name + '.png'), animations: 'disabled' })
+}
+test.beforeAll(async () => {
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  root = mkdtempSync(join(tmpdir(), 'nwkbox-test-'))
+})
+test.afterAll(async () => {
+  if (app) await app.close()
+  server.closeAllConnections()
+  server.close()
+  rmSync(root, { recursive: true, force: true, maxRetries: 5 })
+})
+test('desktop onboarding, streaming, persisted branches, IPC, files and recovery', async () => {
+  await launch()
+  await id('theme').selectOption('light')
+  await shot('setup')
+  await id('continue').click()
+  await id('provider').selectOption('new')
+  await id('provider-name').fill('Local API')
+  await id('base-url').fill('http://127.0.0.1:' + (server.address() as AddressInfo).port + '/v1')
+  await id('connect').click()
+  await expect(id('select-model')).toBeVisible()
+  await id('finish').click()
+  await expect(id('composer')).toBeVisible()
+  expect(await page.evaluate(() => typeof window.require)).toBe('undefined')
+  expect(await page.evaluate(async () => (await window.nwk.app.open('file:///etc/hosts')).ok)).toBe(false)
+  await id('composer').fill('Как подготовить план проекта?')
+  await id('send').click()
+  await expect(id('assistant').last()).toContainText('Сначала')
+  await expect(id('assistant').last()).toContainText('Отчёт')
+  await shot('chat')
+  expect(requests[0]).toMatchObject({ model: 'Atlas', stream: true })
+  await app.close()
+  await launch()
+  await expect(id('assistant').last()).toContainText('Отчёт')
+  await page.keyboard.press('Control+k')
+  await expect(id('search')).toBeFocused()
+  await id('search').fill('определим')
+  await expect(page.locator('aside')).toContainText('определим')
+  await id('search').fill('')
+  await id('composer').fill('cancel')
+  await id('send').click()
+  await expect(id('assistant').last()).toContainText('Сначала')
+  await id('stop').click()
+  await expect(id('stop')).toHaveCount(0)
+  await id('composer').fill('error')
+  await id('send').click()
+  await expect(id('assistant').last()).toContainText('429')
+  await shot('error')
+  const result = await page.evaluate(async () => {
+    const api = window.nwk
+    const snap = await api.app.state()
+    if (!snap.ok) throw Error(snap.error.kind)
+    const { chats, models, settings } = snap.value
+    const chat = chats[0]
+    const history = await api.messages.list(chat.id)
+    if (!history.ok) throw Error(history.error.kind)
+    const statuses = history.value.map((m) => m.status)
+    const invalid = await api.attachments.extract({ name: '../bad.png', bytes: new Uint8Array([1]) })
+    const doc = await api.attachments.extract({
+      name: 'brief.txt',
+      bytes: new TextEncoder().encode('Project brief'),
+    })
+    if (!doc.ok) throw Error(doc.error.kind)
+    const file = await api.attachments.extract({
+      name: 'dot.png',
+      bytes: Uint8Array.from(
+        atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='),
+        (c) => c.charCodeAt(0),
+      ),
+    })
+    if (!file.ok) throw Error(file.error.kind)
+    const model = models.find((m) => m.apiId === 'Boreal')!
+    const folder = { id: crypto.randomUUID(), name: 'Planning' }
+    await api.folders.save(folder)
+    await api.chats.save({ ...chat, folderId: folder.id, modelId: model.id, params: { effort: 'high' } })
+    const input = {
+      chatId: chat.id,
+      text: 'Describe',
+      attachments: [doc.value, file.value],
+      editId: history.value[0].id,
+    }
+    const denied = await api.generation.start(input)
+    const started = await api.generation.start({ ...input, confirmVision: true })
+    await api.settings.save({ ...settings, lang: 'en', theme: 'dark' })
+    return { denied, started, statuses, invalid }
+  })
+  expect(result.invalid.ok).toBe(false)
+  expect(result.statuses).toEqual(['completed', 'completed', 'completed', 'cancelled', 'completed', 'failed'])
+  expect(result.denied).toMatchObject({ ok: false, error: { kind: 'vision_confirmation' } })
+  expect(result.started.ok).toBe(true)
+  await expect.poll(() => requests.length).toBe(4)
+  expect(requests[3]).toMatchObject({ model: 'Boreal', reasoning_effort: 'high' })
+  expect(JSON.stringify(requests[3])).toContain('Project brief')
+  expect(JSON.stringify(requests[3])).toContain('data:image/png')
+  expect(requests[3].messages).toHaveLength(1)
+  await expect
+    .poll(async () =>
+      page.evaluate(async () => {
+        const s = await window.nwk.app.state()
+        if (!s.ok) return
+        const list = await window.nwk.messages.list(s.value.chats[0].id)
+        if (list.ok && list.value.length === 8) return list.value.at(-1)?.status
+      }),
+    )
+    .toBe('completed')
+  await app.close()
+  await launch()
+  await expect(page.locator('html')).toHaveAttribute('lang', 'en')
+  await expect(id('assistant')).toHaveCount(1)
+  await id('params').click()
+  await shot('parameters')
+  await page.keyboard.press('Escape')
+  await id('settings').click()
+  await id('tab-models').click()
+  await shot('models')
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(840, 600))
+  await shot('small')
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(2560, 1440))
+  await shot('large')
+  expect(await app.evaluate(({ app }) => app.getPath('userData'))).toBe(resolve(root))
+})

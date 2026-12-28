@@ -1,0 +1,191 @@
+import { randomUUID } from 'node:crypto'
+import { adapters, classifyError } from '../core'
+import { ProviderError } from '../core/errors'
+import type { Message, Send, Params, Credentials, Provider } from '../shared/types'
+import type { Update } from '../shared/ipc-contract'
+import type { Store } from './db'
+import type { Secrets } from './secrets'
+
+const adapter = adapters.get('openai-chat')!
+export function required<T>(value: T | undefined): T {
+  if (value === undefined) throw new ProviderError('invalid', 'Missing reference')
+  return value
+}
+export function branch(history: Message[], leaf?: string) {
+  const index = new Map(history.map((m) => [m.id, m]))
+  const chain: Message[] = []
+  while (leaf) {
+    const message = required(index.get(leaf))
+    index.delete(leaf)
+    chain.push(message)
+    leaf = message.parentId
+  }
+  return chain.reverse()
+}
+export function resolveParams(...layers: (Params | undefined)[]): Params {
+  const fields = layers
+    .flatMap((layer) => Object.entries(layer ?? {}))
+    .filter(([, value]) => value !== undefined)
+  return Object.fromEntries(fields)
+}
+function createMessage(chatId: string, role: Message['role'], parentId?: string): Message {
+  return {
+    id: randomUUID(),
+    chatId,
+    parentId,
+    role,
+    text: '',
+    reasoning: '',
+    attachments: [],
+    excluded: false,
+    status: role === 'assistant' ? 'streaming' : 'completed',
+    createdAt: new Date().toISOString(),
+  }
+}
+
+export class Generation {
+  private running = new Map<string, { chatId: string; controller: AbortController }>()
+  constructor(
+    private db: Store,
+    private secrets: Secrets,
+    private notify: (event: Update) => void,
+  ) {}
+  assertIdle(chatId?: string) {
+    if ([...this.running.values()].some((r) => !chatId || r.chatId === chatId))
+      throw new ProviderError('busy', 'Generation')
+  }
+  cancel(id: string) {
+    this.running.get(id)?.controller.abort()
+  }
+  stop() {
+    for (const { controller } of this.running.values()) controller.abort()
+  }
+
+  prepare(input: Send, preview = false) {
+    const state = this.db.state()
+    const chat = required(state.chats.find((c) => c.id === input.chatId))
+    const model = required(state.models.find((m) => m.id === chat.modelId))
+    const provider = required(state.providers.find((p) => p.id === model.providerId))
+    const preset = state.presets.find((p) => p.id === chat.presetId)
+    const params = resolveParams(model.params, preset?.params, chat.params)
+    const history = this.db.messages(chat.id)
+    const retry = input.retryId
+      ? required(history.find((m) => m.id === input.retryId && m.role === 'assistant'))
+      : undefined
+    const edit = input.editId
+      ? required(history.find((m) => m.id === input.editId && m.role === 'user'))
+      : undefined
+    if (retry && edit) throw new ProviderError('invalid', 'Edit')
+    const user = retry
+      ? required(history.find((m) => m.id === retry.parentId && m.role === 'user'))
+      : {
+          ...createMessage(chat.id, 'user', edit ? edit.parentId : chat.leaf),
+          text: input.text,
+          attachments: input.attachments,
+        }
+    if (!preview && !user.text.trim() && !user.attachments.length) throw new ProviderError('invalid', 'Empty')
+    const messages = branch(history, user.parentId)
+    messages.push({ ...user, excluded: false })
+    const request = adapter.buildRequest(provider, model, params, messages, preview || input.confirmVision)
+    return {
+      chat,
+      user,
+      retry,
+      model,
+      request,
+      provider: { ...provider, firstTimeout: params.timeout ?? provider.firstTimeout },
+    }
+  }
+  start(input: Send) {
+    this.assertIdle(input.chatId)
+    const { chat, model, user, retry, request, provider } = this.prepare(input)
+    if (request.limit && request.estimate + request.output > request.limit)
+      throw new ProviderError('context_length', `${request.estimate} + ${request.output} > ${request.limit}`)
+    const credentials = this.secrets.get(this.db.secretId(provider.id))
+    const message = {
+      ...createMessage(chat.id, 'assistant', user.id),
+      model: model.apiId,
+      provider: provider.name,
+    }
+    const requestId = randomUUID()
+    const controller = new AbortController()
+    this.db.transaction(() => {
+      if (!retry) this.db.putMessage(user)
+      this.db.putMessage(message)
+      const title = !chat.leaf
+        ? user.text.trim().split('\n')[0].slice(0, 70) || user.attachments[0]?.name || chat.title
+        : chat.title
+      this.db.saveChat({
+        ...chat,
+        title,
+        draft: retry ? chat.draft : '',
+        leaf: message.id,
+        updatedAt: message.createdAt,
+      })
+    })
+    this.running.set(requestId, { controller, chatId: chat.id })
+    void this.run({ message, requestId }, provider, credentials, request.body, controller, model.think)
+    return { requestId, messageId: message.id }
+  }
+  private async run(
+    update: Update,
+    provider: Provider,
+    credentials: Credentials,
+    body: unknown,
+    controller: AbortController,
+    think: boolean,
+  ) {
+    const { message, requestId } = update
+    let dirty = false
+    let storageError = false
+    const flush = setInterval(() => {
+      if (dirty) this.notify(update)
+      dirty = false
+    }, 32)
+    const persist = setInterval(() => {
+      try {
+        this.db.putMessage(message)
+      } catch {
+        storageError = true
+        controller.abort()
+      }
+    }, 750)
+    try {
+      for await (const event of adapter.stream(provider, credentials, body, controller.signal, think)) {
+        if (event.type === 'usage') {
+          const { input, output, reasoning, cached, cost } = event
+          message.usage = { input, output, reasoning, cached, cost }
+        } else if (event.type !== 'finish') {
+          const field = event.type === 'text_delta' ? 'text' : 'reasoning'
+          if (message[field].length + event.text.length > 15_000_000)
+            throw new ProviderError('protocol', 'Response size')
+          message[field] += event.text
+        }
+        dirty = true
+      }
+      message.status = controller.signal.aborted ? 'cancelled' : 'completed'
+    } catch (error) {
+      const problem = classifyError(error)
+      if (controller.signal.aborted) message.status = 'cancelled'
+      else {
+        message.status = problem.kind === 'interrupted' ? 'interrupted' : 'failed'
+        message.error = problem
+      }
+    } finally {
+      clearInterval(flush)
+      clearInterval(persist)
+      this.running.delete(requestId)
+      try {
+        if (storageError) {
+          message.status = 'failed'
+          message.error = { kind: 'storage', detail: 'SQLite' }
+        }
+        this.db.putMessage(message)
+      } catch {
+        message.status = 'failed'
+        message.error = { kind: 'storage', detail: 'SQLite' }
+      }
+      this.notify(update)
+    }
+  }
+}

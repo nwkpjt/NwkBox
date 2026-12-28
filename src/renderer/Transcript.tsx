@@ -1,0 +1,280 @@
+import { isValidElement, memo, useEffect, useState } from 'react'
+import type { ReactNode } from 'react'
+import Markdown from 'react-markdown'
+import gfm from 'remark-gfm'
+import math from 'remark-math'
+import katex from 'rehype-katex'
+import 'katex/dist/katex.min.css'
+import { ChevronLeft, ChevronRight, Eye, EyeOff, Paperclip, Pencil, RotateCw, UserRound } from 'lucide-react'
+import type { Message, Attachment } from '../shared/types'
+import { Brand, CopyText, Dialog, Feedback, Icon, useT } from './ui'
+import { api, useWorkspace } from './workspace'
+
+function Highlight({ children }: { children?: ReactNode }) {
+  const child = isValidElement<{ className?: string; children?: string }>(children)
+    ? children.props
+    : undefined
+  const text = String(child?.children ?? '')
+  const language = child?.className?.replace(/^language-/, '')
+  const [tokens, setTokens] = useState<{ content: string; color?: string }[][]>()
+  useEffect(() => {
+    if (!language || text.length > 50000) return
+    let active = true
+    import('shiki/bundle/web')
+      .then(async (shiki) => {
+        const result = await shiki.codeToTokens(text, {
+          lang: language as Parameters<typeof shiki.codeToTokens>[1]['lang'],
+          theme: 'github-dark',
+        })
+        if (active) setTokens(result.tokens)
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [language, text])
+  return (
+    <div className="snippet">
+      <div className="row spread">
+        {language || 'text'}
+        <CopyText value={text} />
+      </div>
+      <pre>
+        <code>
+          {tokens
+            ? tokens.map((line, i) => (
+                <div key={i}>
+                  {line.map((token, j) => (
+                    <span style={{ color: token.color }} key={j}>
+                      {token.content}
+                    </span>
+                  ))}
+                  {'\n'}
+                </div>
+              ))
+            : text}
+        </code>
+      </pre>
+    </div>
+  )
+}
+const RichText = memo(function RichText({ text }: { text: string }) {
+  return (
+    <Markdown
+      skipHtml
+      remarkPlugins={[gfm, math]}
+      rehypePlugins={[[katex, { trust: false, maxSize: 40, maxExpand: 500 }]]}
+      components={{
+        img: ({ alt }) => <span>{alt}</span>,
+        a: ({ href, children }) =>
+          href && /^https?:\/\//i.test(href) ? (
+            <a
+              href={href}
+              onClick={(e) => {
+                e.preventDefault()
+                api.app.open(href)
+              }}
+            >
+              {children}
+            </a>
+          ) : (
+            <span>{children}</span>
+          ),
+        pre: Highlight,
+        table: ({ children }) => (
+          <div className="scroll">
+            <table>{children}</table>
+          </div>
+        ),
+      }}
+    >
+      {text}
+    </Markdown>
+  )
+})
+
+export function FileChip({ file, change }: { file: Attachment; change?: (text: string) => void }) {
+  const t = useT()
+  const [view, show] = useState(false)
+  return (
+    <>
+      <button className="file" onClick={() => show(true)}>
+        {file.dataUrl ? <img alt="" src={file.dataUrl} /> : <Paperclip />}
+        <span>
+          {file.name} · {Math.ceil(file.size / 1024)} KB
+        </span>
+      </button>
+      {view && (
+        <Dialog title={file.name} close={() => show(false)}>
+          <div className="flow">
+            {file.dataUrl ? (
+              <>
+                <p>{t('Провайдер получит изображение.', 'The provider receives this image.')}</p>
+                <img src={file.dataUrl} alt={file.name} />
+              </>
+            ) : (
+              <>
+                <p>{t('Провайдер получит только этот текст.', 'Only this text is sent to the provider.')}</p>
+                <textarea
+                  aria-label={file.name}
+                  rows={12}
+                  readOnly={!change}
+                  value={file.text}
+                  onChange={(e) => change?.(e.target.value)}
+                />
+              </>
+            )}
+            <button className="primary" onClick={() => show(false)}>
+              {t('Готово', 'Done')}
+            </button>
+          </div>
+        </Dialog>
+      )}
+    </>
+  )
+}
+
+export function Bubble({
+  m,
+  siblings,
+  branch,
+  edit,
+  retry,
+  reload,
+  busy,
+}: {
+  m: Message
+  siblings: Message[]
+  branch: (m: Message) => void
+  edit: () => void
+  retry: () => void
+  reload: () => void
+  busy: boolean
+}) {
+  const { state, check, model, refresh, confirm } = useWorkspace()
+  const t = useT()
+  const index = siblings.findIndex((x) => x.id === m.id)
+  const user = m.role === 'user'
+  const date = new Date(m.createdAt)
+  const minutes = Math.round((date.getTime() - Date.now()) / 60000)
+  const time = state.settings.relativeTime
+    ? new Intl.RelativeTimeFormat(state.settings.lang, { numeric: 'auto' }).format(minutes, 'minute')
+    : date.toLocaleString(state.settings.lang, { dateStyle: 'short', timeStyle: 'short' })
+  const param = m.error?.param
+  const usage = m.usage
+  const status = {
+    completed: '',
+    streaming: t('Генерация…', 'Generating…'),
+    interrupted: t('Ответ прерван', 'Interrupted'),
+    failed: t('Ошибка', 'Failed'),
+    cancelled: t('Остановлено', 'Stopped'),
+  }
+  return (
+    <article data-testid={m.role} className={'bubble ' + m.role + (m.excluded ? ' excluded' : '')}>
+      <div className="row author">
+        {user ? <UserRound /> : <Brand size={18} />}
+        <b>{user ? t('Вы', 'You') : m.model}</b>
+        <time dateTime={m.createdAt} title={date.toLocaleString()}>
+          {time}
+        </time>
+        {m.excluded && <small>{t('Вне контекста', 'Excluded')}</small>}
+      </div>
+      <div className="prose">
+        {m.reasoning && (
+          <details>
+            <summary>{t('Рассуждения', 'Reasoning')}</summary>
+            <div className="plain">{m.reasoning}</div>
+          </details>
+        )}
+        {user || m.status === 'streaming' ? (
+          <div className="plain">{m.text}</div>
+        ) : (
+          <RichText text={m.text} />
+        )}
+        {!!m.attachments.length && (
+          <div className="row wrap">
+            {m.attachments.map((f) => (
+              <FileChip key={f.id} file={f} />
+            ))}
+          </div>
+        )}
+        <Feedback error={m.error} />
+        {param && model && model.apiId === m.model && !model.disabled.includes(param) && (
+          <button
+            className="outline"
+            onClick={async () => {
+              if (check(await api.models.save({ ...model, disabled: [...model.disabled, param] })))
+                await refresh()
+            }}
+          >
+            {t('Отключить для модели', 'Disable for this model')} · {param}
+          </button>
+        )}
+      </div>
+      <div className="row tools wrap">
+        {siblings.length > 1 && (
+          <>
+            <Icon
+              label={t('Предыдущая версия', 'Previous version')}
+              disabled={!index || busy}
+              onClick={() => branch(siblings[index - 1])}
+            >
+              <ChevronLeft />
+            </Icon>
+            {index + 1} / {siblings.length}
+            <Icon
+              label={t('Следующая версия', 'Next version')}
+              disabled={index === siblings.length - 1 || busy}
+              onClick={() => branch(siblings[index + 1])}
+            >
+              <ChevronRight />
+            </Icon>
+          </>
+        )}
+        <CopyText value={m.text} />
+        {user ? (
+          <Icon label={t('Редактировать', 'Edit')} disabled={busy} onClick={edit}>
+            <Pencil />
+          </Icon>
+        ) : (
+          <Icon
+            label={t('Повторить', 'Retry')}
+            disabled={busy}
+            onClick={() =>
+              confirm(
+                t(
+                  'Повторить запрос? Возможно повторное списание.',
+                  'Retry request? Additional charges may apply.',
+                ),
+                retry,
+              )
+            }
+          >
+            <RotateCw />
+          </Icon>
+        )}
+        <Icon
+          label={
+            m.excluded
+              ? t('Включить в контекст', 'Include in context')
+              : t('Исключить из контекста', 'Exclude from context')
+          }
+          disabled={busy}
+          onClick={async () => {
+            if (check(await api.messages.exclude({ chatId: m.chatId, id: m.id, excluded: !m.excluded })))
+              reload()
+          }}
+        >
+          {m.excluded ? <EyeOff /> : <Eye />}
+        </Icon>
+        {status[m.status]}
+        {usage && (
+          <small>
+            {t('Токены API', 'API tokens')} ↑ {usage.input ?? '—'} ↓ {usage.output ?? '—'}{' '}
+            {usage.reasoning !== undefined && ' · ' + t('Рассуждения', 'Reasoning') + ' ' + usage.reasoning}
+          </small>
+        )}
+      </div>
+    </article>
+  )
+}
