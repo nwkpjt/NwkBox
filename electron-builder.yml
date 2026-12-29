@@ -9,6 +9,7 @@ files:
 asar: true
 npmRebuild: false
 linux:
+  syncDesktopName: true
   icon: dist/icon.png
   target: [AppImage, deb]
   category: Utility

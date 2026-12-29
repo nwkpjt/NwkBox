@@ -1,6 +1,7 @@
 {
   "name": "nwkbox",
   "productName": "NwkBox",
+  "desktopName": "nwkbox.desktop",
   "version": "1.0.0",
   "private": true,
   "description": "Local desktop client for OpenAI-compatible providers",
