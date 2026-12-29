@@ -18,11 +18,17 @@ const bridge: Bridge = {
   chats: { save: method('chats.save'), remove: method('chats.remove'), search: method('chats.search') },
   folders: { save: method('folders.save'), remove: method('folders.remove') },
   presets: { save: method('presets.save'), remove: method('presets.remove') },
-  messages: { list: method('messages.list'), exclude: method('messages.exclude') },
+  messages: {
+    list: method('messages.list'),
+    timeline: method('messages.timeline'),
+    files: method('messages.files'),
+    exclude: method('messages.exclude'),
+  },
   generation: {
     start: method('generation.start'),
     cancel: method('generation.cancel'),
     preview: method('generation.preview'),
+    estimate: method('generation.estimate'),
     onEvent(callback: (update: Update) => void) {
       const handle = (_: Electron.IpcRendererEvent, update: Update) => callback(update)
       ipcRenderer.on('generation.event', handle)

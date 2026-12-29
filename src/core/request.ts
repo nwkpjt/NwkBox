@@ -1,3 +1,4 @@
+import { reserved } from '../shared/parameters'
 import type { Message, Model, Params, Preview, Provider } from '../shared/types'
 import { ProviderError } from './errors'
 
@@ -5,9 +6,6 @@ function estimateTokens(text: string) {
   // A conservative heuristic for mixed Cyrillic, code and English; no vendor tokenizer.
   return Math.ceil(Buffer.byteLength(text, 'utf8') / 3)
 }
-
-const reserved =
-  /^(?:model|messages|stream|stream_options|authorization|headers?|api[-_]?key|token|access_token|password|secret|tools?|tool_choice|functions?|function_call|__proto__|constructor|prototype|temperature|top_p|max_tokens|max_completion_tokens|reasoning_effort)$/i
 
 export function buildRequest(
   provider: Provider,
@@ -32,12 +30,15 @@ export function buildRequest(
     let text = message.text
     const vision = []
     for (const file of message.attachments) {
-      if (file.dataUrl) {
+      if (file.dataUrl || file.mime.startsWith('image/')) {
         if (caps.visionInput === 'no') throw new ProviderError('vision_unsupported', 'vision')
         if (!confirmVision && caps.visionInput !== 'yes') {
           throw new ProviderError('vision_confirmation', 'vision')
         }
-        if (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(file.dataUrl)) {
+        if (
+          (!file.dataUrl && confirmVision !== 'preview') ||
+          (file.dataUrl && !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(file.dataUrl))
+        ) {
           throw new ProviderError('attachment_invalid', 'image')
         }
         // The renderer only displays a placeholder. Avoid copying historical image data over IPC.

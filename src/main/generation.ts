@@ -11,17 +11,6 @@ export function required<T>(value: T | undefined): T {
   if (value === undefined) throw new ProviderError('invalid', 'Missing reference')
   return value
 }
-export function branch(history: Message[], leaf?: string) {
-  const index = new Map(history.map((m) => [m.id, m]))
-  const chain: Message[] = []
-  while (leaf) {
-    const message = required(index.get(leaf))
-    index.delete(leaf)
-    chain.push(message)
-    leaf = message.parentId
-  }
-  return chain.reverse()
-}
 export function resolveParams(...layers: (Params | undefined)[]): Params {
   const fields = layers
     .flatMap((layer) => Object.entries(layer ?? {}))
@@ -68,23 +57,25 @@ export class Generation {
     const provider = required(state.providers.find((p) => p.id === model.providerId))
     const preset = state.presets.find((p) => p.id === chat.presetId)
     const params = resolveParams(model.params, preset?.params, chat.params)
-    const history = this.db.messages(chat.id)
-    const retry = input.retryId
-      ? required(history.find((m) => m.id === input.retryId && m.role === 'assistant'))
-      : undefined
-    const edit = input.editId
-      ? required(history.find((m) => m.id === input.editId && m.role === 'user'))
-      : undefined
-    if (retry && edit) throw new ProviderError('invalid', 'Edit')
+    if (input.retryId && input.editId) throw new ProviderError('invalid', 'Edit')
+    const messages = this.db.contextMessages(chat.id, input.retryId ?? input.editId ?? chat.leaf, preview)
+    const retry = input.retryId ? required(messages.pop()) : undefined
+    const edit = input.editId ? required(messages.pop()) : undefined
+    if ((retry && retry.role !== 'assistant') || (edit && edit.role !== 'user'))
+      throw new ProviderError('invalid', 'Role')
     const user = retry
-      ? required(history.find((m) => m.id === retry.parentId && m.role === 'user'))
+      ? required(messages.pop())
       : {
           ...createMessage(chat.id, 'user', edit ? edit.parentId : chat.leaf),
           text: input.text,
           attachments: input.attachments,
         }
+    if (user.role !== 'user') throw new ProviderError('invalid', 'Role')
+    // Retrying explicitly selects this prompt, even if it was excluded from later context.
+    if (retry && user.excluded) user.attachments = this.db.messageFiles(chat.id, user.id)
+    if (user.attachments.some((file) => !file.mime.startsWith('image/') && !file.text?.trim()))
+      throw new ProviderError('attachment_empty', 'Document')
     if (!preview && !user.text.trim() && !user.attachments.length) throw new ProviderError('invalid', 'Empty')
-    const messages = branch(history, user.parentId)
     messages.push({ ...user, excluded: false })
     const request = adapter.buildRequest(
       provider,

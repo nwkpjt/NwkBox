@@ -181,10 +181,14 @@ export function register(win: BrowserWindow, entry: string, db: Store, secrets: 
     'presets.save': (input) => db.savePreset(input),
     'presets.remove': (id) => db.removePreset(id),
     'messages.list': (id) => db.messages(id),
+    'messages.timeline': (id) => db.timeline(id),
+    'messages.files': ({ chatId, messageId, fileId }) => db.messageFiles(chatId, messageId, fileId),
     'messages.exclude': ({ chatId, id, excluded }) => {
-      const message = required(db.messages(chatId).find((m) => m.id === id))
-      if (message.status === 'streaming') throw new ProviderError('busy', 'Generation')
-      db.putMessage({ ...message, excluded })
+      if (!db.setExcluded(chatId, id, excluded)) throw new ProviderError('busy', 'Generation')
+    },
+    'generation.estimate': (input) => {
+      const { estimate, output, limit, system, images, documents } = gen.prepare(input, true).request
+      return { estimate, output, limit, system, images, documents }
     },
     'generation.preview': (input) => gen.prepare(input, true).request,
     'generation.start': (input) => {

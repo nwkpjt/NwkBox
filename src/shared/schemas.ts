@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { safeParameter } from './parameters'
 
 export const id = z.uuid()
 const label = z.string().trim().min(1).max(512)
@@ -20,16 +21,6 @@ const caps = z
     maxOutputTokens: tokens,
   })
   .partial()
-function safeParameter(value: unknown, depth = 0): boolean {
-  if (depth > 20) return false
-  if (!value || typeof value !== 'object') return true
-  return Object.entries(value).every(
-    ([key, child]) =>
-      !/^(?:.*[-_])?(?:authorization|headers?|api[-_]?key|token|password|secret|credentials|__proto__|constructor|prototype)$/i.test(
-        key,
-      ) && safeParameter(child, depth + 1),
-  )
-}
 const params = z
   .strictObject({
     temperature: z.number().min(0).max(2),
@@ -93,12 +84,14 @@ export const chatSchema = z.strictObject({
   draft: content,
   leaf: id.optional(),
 })
-export const attachmentSchema = z
-  .strictObject({
-    id,
-    name: label.refine((n) => !/[\\/\p{Cc}]/u.test(n) && n !== '.' && n !== '..'),
-    size: z.int().nonnegative().max(10485760),
-    mime: label,
+const fileInfo = z.strictObject({
+  id,
+  name: label.refine((n) => !/[\\/\p{Cc}]/u.test(n) && n !== '.' && n !== '..'),
+  size: z.int().nonnegative().max(10485760),
+  mime: label,
+})
+export const attachmentSchema = fileInfo
+  .extend({
     text: z.string().max(200000).optional(),
     dataUrl: z
       .string()
@@ -179,6 +172,19 @@ const send = z.strictObject({
   retryId: id.optional(),
   confirmVision: z.boolean().optional(),
 })
+// A preview can estimate an image from its metadata. Sending still requires the full file.
+const previewInput = send.extend({
+  attachments: z
+    .array(
+      z.union([
+        attachmentSchema,
+        fileInfo.extend({
+          mime: z.enum(['image/png', 'image/jpeg', 'image/webp']),
+        }),
+      ]),
+    )
+    .max(8),
+})
 const ids = z.array(id).min(1).max(10000)
 const secretMode = z.enum(['session', 'os', 'vault', 'locked', 'none'])
 const snapshot = z.strictObject({
@@ -226,10 +232,13 @@ export const schemas = {
   'presets.save': [presetSchema, empty],
   'presets.remove': [id, empty],
   'messages.list': [id, z.array(messageSchema)],
+  'messages.timeline': [id, z.array(messageSchema.extend({ attachments: z.array(fileInfo).max(8) }))],
+  'messages.files': [z.strictObject({ chatId: id, messageId: id, fileId: id.optional() }), attachments],
   'messages.exclude': [z.strictObject({ chatId: id, id, excluded: z.boolean() }), empty],
   'generation.start': [send, z.strictObject({ requestId: id, messageId: id })],
   'generation.cancel': [id, empty],
-  'generation.preview': [send, preview],
+  'generation.preview': [previewInput, preview],
+  'generation.estimate': [previewInput, preview.omit({ body: true })],
   'attachments.cancel': [empty, empty],
   'attachments.extract': [
     z.strictObject({ name: label, bytes: z.instanceof(Uint8Array).refine((b) => b.byteLength <= 10485760) }),

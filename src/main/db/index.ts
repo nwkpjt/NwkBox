@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { Chat, Folder, Message, Model, Preset, Provider, SearchHit, Settings } from '../../shared/types'
 import { migrate } from './migrations'
-import { readChats, readMessages, readState } from './read'
+import { readChats, readMessageFiles, readMessages, readState } from './read'
 import {
   writeSnapshot,
   createArchive,
@@ -218,6 +218,26 @@ export class Store {
 
   messages(chatId: string) {
     return readMessages(this.db, chatId)
+  }
+
+  timeline(chatId: string) {
+    return readMessages(this.db, chatId, 'timeline')
+  }
+
+  messageFiles(chatId: string, messageId: string, fileId?: string) {
+    return readMessageFiles(this.db, chatId, messageId, fileId)
+  }
+
+  contextMessages(chatId: string, leaf: string | undefined, preview: boolean) {
+    return leaf === undefined ? [] : readMessages(this.db, chatId, { leaf, preview })
+  }
+
+  setExcluded(chatId: string, messageId: string, excluded: boolean) {
+    return (
+      this.db
+        .prepare("UPDATE messages SET excluded=? WHERE chat_id=? AND id=? AND status!='streaming'")
+        .run(Number(excluded), chatId, messageId).changes !== 0
+    )
   }
 
   putMessage(message: Message) {

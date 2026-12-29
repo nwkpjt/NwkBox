@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
-import { branch, resolveParams } from '../src/main/generation'
+import { branch } from '../src/main/db/read'
+import { resolveParams } from '../src/main/generation'
 import { schemas } from '../src/shared/schemas'
 import type { Message } from '../src/shared/types'
 
@@ -44,4 +45,37 @@ test('only current ancestors are selected and cyclic data rejected', () => {
   history[0].parentId = 'three'
   expect(() => branch(history, 'three')).toThrow()
   expect(() => branch(history, 'foreign')).toThrow()
+})
+
+test('image metadata is accepted only for estimates, preview and timeline', () => {
+  const image = { id: crypto.randomUUID(), name: 'preview.png', size: 1, mime: 'image/png' }
+  const input = { chatId: crypto.randomUUID(), text: '', attachments: [image] }
+  expect(schemas['generation.preview'][0].safeParse(input).success).toBe(true)
+  expect(schemas['generation.estimate'][0].safeParse(input).success).toBe(true)
+  expect(schemas['generation.start'][0].safeParse(input).success).toBe(false)
+  const message = {
+    ...input,
+    id: crypto.randomUUID(),
+    createdAt: new Date().toISOString(),
+    status: 'completed',
+    excluded: false,
+    role: 'user',
+    reasoning: '',
+  }
+  expect(schemas['messages.timeline'][1].safeParse([message]).success).toBe(true)
+  expect(
+    schemas['messages.timeline'][1].safeParse([
+      { ...message, attachments: [{ ...image, dataUrl: 'data:image/png;base64,AA==' }] },
+    ]).success,
+  ).toBe(false)
+  expect(
+    schemas['generation.estimate'][1].safeParse({
+      estimate: 1,
+      output: 0,
+      system: 0,
+      images: 0,
+      documents: 0,
+      body: {},
+    }).success,
+  ).toBe(false)
 })
