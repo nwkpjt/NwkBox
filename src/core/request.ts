@@ -14,7 +14,7 @@ export function buildRequest(
   model: Model,
   params: Params,
   messages: Message[],
-  confirmVision = false,
+  confirmVision: boolean | 'preview' = false,
 ): Preview {
   const caps = { ...model.api, ...model.manual }
   if (model.providerId !== provider.id || caps.textInput === 'no') {
@@ -40,7 +40,9 @@ export function buildRequest(
         if (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(file.dataUrl)) {
           throw new ProviderError('attachment_invalid', 'image')
         }
-        vision.push({ type: 'image_url', image_url: { url: file.dataUrl } })
+        // The renderer only displays a placeholder. Avoid copying historical image data over IPC.
+        const url = confirmVision === 'preview' ? '[image]' : file.dataUrl
+        vision.push({ type: 'image_url', image_url: { url } })
         images++
         estimate += 1024
       } else if (file.text) {

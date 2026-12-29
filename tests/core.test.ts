@@ -192,6 +192,10 @@ describe('requests', () => {
     })
     expect(preview.estimate).toBeGreaterThan(1024)
     expect(preview.images).toBe(1)
+    const summary = buildRequest(profile, model, { system: 'spec' }, [user], 'preview')
+    expect(summary.estimate).toBe(preview.estimate)
+    expect(JSON.stringify(summary.body)).not.toContain(dataUrl)
+    expect(JSON.stringify(summary.body)).toContain('[image]')
     expect(preview.documents).toBeGreaterThan(0)
   })
   it.each([

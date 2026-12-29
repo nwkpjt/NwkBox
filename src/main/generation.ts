@@ -86,7 +86,13 @@ export class Generation {
     if (!preview && !user.text.trim() && !user.attachments.length) throw new ProviderError('invalid', 'Empty')
     const messages = branch(history, user.parentId)
     messages.push({ ...user, excluded: false })
-    const request = adapter.buildRequest(provider, model, params, messages, preview || input.confirmVision)
+    const request = adapter.buildRequest(
+      provider,
+      model,
+      params,
+      messages,
+      preview ? 'preview' : input.confirmVision,
+    )
     return {
       chat,
       user,
@@ -118,12 +124,14 @@ export class Generation {
       this.db.saveChat({
         ...chat,
         title,
-        draft: retry ? chat.draft : '',
+        draft: retry || input.editId ? chat.draft : '',
         leaf: message.id,
         updatedAt: message.createdAt,
       })
     })
     this.running.set(requestId, { controller, chatId: chat.id })
+    // Keep Stop available when switching chats before the first token.
+    this.notify({ message, requestId })
     void this.run({ message, requestId }, provider, credentials, request.body, controller, model.think)
     return { requestId, messageId: message.id }
   }
@@ -137,14 +145,17 @@ export class Generation {
   ) {
     const { message, requestId } = update
     let dirty = false
+    let pendingWrite = false
     let storageError = false
     const flush = setInterval(() => {
       if (dirty) this.notify(update)
       dirty = false
     }, 32)
     const persist = setInterval(() => {
+      if (!pendingWrite) return
       try {
         this.db.putMessage(message)
+        pendingWrite = false
       } catch {
         storageError = true
         controller.abort()
@@ -162,6 +173,7 @@ export class Generation {
           message[field] += event.text
         }
         dirty = true
+        pendingWrite = true
       }
       message.status = controller.signal.aborted ? 'cancelled' : 'completed'
     } catch (error) {
