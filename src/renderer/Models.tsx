@@ -1,22 +1,37 @@
-import { useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import { Check, Plus, RotateCcw, Star, Trash2 } from 'lucide-react'
 import { Icon, useT } from './ui'
 import type { Params, Model, Preset } from '../shared/types'
+import type { Result } from '../shared/ipc-contract'
+import { normalizeEfforts, numberInRange, parseExtra } from '../shared/parameters'
 import { api, useWorkspace } from './workspace'
 import { blankModel } from './Providers'
+
+function readNumber(input: HTMLInputElement) {
+  return input.value || input.validity.badInput ? input.valueAsNumber : undefined
+}
+
+function displayNumber(value?: number) {
+  return Number.isNaN(value) ? '' : (value ?? '')
+}
 
 export function Parameters({
   params,
   change,
   model,
+  onValidityChange,
 }: {
   params: Params
   change: (p: Params) => void
   model?: Model
+  onValidityChange?: (valid: boolean) => void
 }) {
   const t = useT()
-  const [extra, setExtra] = useState(JSON.stringify(params.extra, null, 2) ?? '')
-  const [invalid, setInvalid] = useState(false)
+  const [extra, setExtra] = useState(() => JSON.stringify(params.extra, null, 2) ?? '')
+  const [extraError, setExtraError] = useState(() => {
+    const parsed = parseExtra(extra)
+    return parsed.ok ? undefined : parsed.reason
+  })
   const caps = { ...model?.api, ...model?.manual }
   const auto = t('Авто', 'Auto')
   const reason = t('Модель не поддерживает этот параметр', 'Model does not support this parameter')
@@ -32,11 +47,15 @@ export function Parameters({
     [
       'maxTokens',
       t('Токены ответа', 'Output tokens'),
-      caps.maxOutputTokens,
+      numberInRange('maxTokens', caps.maxOutputTokens) && caps.maxOutputTokens
+        ? caps.maxOutputTokens
+        : 1_000_000_000,
       model?.disabled.some((x) => x === 'max_tokens' || x === 'max_completion_tokens'),
     ],
     ['timeout', t('Ожидание, с', 'Timeout, s'), 86400, false],
   ] as const
+  const valid = !extraError && fields.every(([field, , max]) => numberInRange(field, params[field], max))
+  useLayoutEffect(() => onValidityChange?.(valid), [valid, onValidityChange])
   const noEffort = caps.reasoning === 'no' || model?.disabled.includes('reasoning_effort')
   return (
     <div className="stack">
@@ -45,27 +64,42 @@ export function Parameters({
         <textarea
           placeholder={auto}
           rows={3}
+          maxLength={200000}
           value={params.system ?? ''}
           onChange={(e) => patch({ system: e.target.value || undefined })}
         />
       </label>
       <div className="grid">
-        {fields.map(([field, label, max, disabled]) => (
-          <label key={field} title={disabled ? reason : ''}>
-            {label}
-            <input
-              data-testid={field}
-              type="number"
-              min={field === 'maxTokens' || field === 'timeout' ? 1 : 0}
-              max={max}
-              step={field === 'maxTokens' || field === 'timeout' ? 1 : 0.1}
-              disabled={disabled}
-              placeholder={auto}
-              value={params[field] ?? ''}
-              onChange={(e) => patch({ [field]: e.target.value === '' ? undefined : Number(e.target.value) })}
-            />
-          </label>
-        ))}
+        {fields.map(([field, label, max, disabled]) => {
+          const invalid = !numberInRange(field, params[field], max)
+          return (
+            <label key={field} title={disabled ? reason : ''}>
+              {label}
+              <input
+                data-testid={field}
+                type="number"
+                aria-label={label}
+                aria-invalid={invalid}
+                min={field === 'maxTokens' ? 1 : 0}
+                max={max}
+                step={field === 'maxTokens' ? 1 : 'any'}
+                disabled={disabled && !invalid}
+                placeholder={auto}
+                value={displayNumber(params[field])}
+                onChange={(e) => patch({ [field]: readNumber(e.target) })}
+              />
+              {invalid && (
+                <small role="alert" className="danger">
+                  {field === 'maxTokens'
+                    ? t('Целое число от 1 до ', 'Whole number from 1 to ') + max
+                    : field === 'timeout'
+                      ? t('Больше 0 и до 86400 с', 'Greater than 0, up to 86400 s')
+                      : t('Введите число от 0 до ', 'Enter a number from 0 to ') + max}
+                </small>
+              )}
+            </label>
+          )
+        })}
       </div>
       <label title={noEffort ? reason : ''}>
         {t('Уровень рассуждений', 'Reasoning effort')}
@@ -78,11 +112,19 @@ export function Parameters({
           <option value="">{auto}</option>
           {Array.from(
             new Set([
-              ...(caps.reasoningEfforts ?? ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']),
+              ...(caps.reasoningEfforts?.map((s) => s.trim()) ?? [
+                'none',
+                'minimal',
+                'low',
+                'medium',
+                'high',
+                'xhigh',
+                'max',
+              ]),
               params.effort,
             ]),
           )
-            .filter(Boolean)
+            .filter((x) => x && x.length <= 512)
             .map((x) => (
               <option key={x}>{x}</option>
             ))}
@@ -94,45 +136,106 @@ export function Parameters({
           rows={5}
           className="code"
           aria-label="JSON"
+          aria-invalid={!!extraError}
           value={extra}
           onChange={(e) => {
             const value = e.target.value
             setExtra(value)
-            try {
-              const parsed = value.trim() ? JSON.parse(value) : undefined
-              if (parsed !== undefined && (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)))
-                throw Error()
-              patch({ extra: parsed })
-              setInvalid(false)
-            } catch {
-              setInvalid(true)
-            }
+            const parsed = parseExtra(value)
+            if (parsed.ok) {
+              setExtraError(undefined)
+              patch({ extra: parsed.value })
+            } else setExtraError(parsed.reason)
           }}
         />
-        {invalid && (
-          <small role="alert" className="danger">
-            {t(
-              'Введите объект JSON. Сохранится последнее корректное значение.',
-              'Enter a JSON object. The last valid value will be saved.',
-            )}
-          </small>
-        )}
       </details>
+      {extraError && (
+        <small role="alert" className="danger">
+          {extraError === 'size'
+            ? t('Максимум 65 536 символов в JSON.', 'JSON cannot exceed 65,536 characters.')
+            : extraError === 'reserved'
+              ? t(
+                  'Уберите служебные поля запроса и параметры, для которых есть отдельные настройки.',
+                  'Remove reserved request fields and parameters that have dedicated controls.',
+                )
+              : extraError === 'unsupported'
+                ? t(
+                    'Проверьте JSON. Ключи доступа, заголовки, недопустимые значения и вложенность более 20 уровней запрещены.',
+                    'Check JSON for credentials, headers, invalid values or nesting deeper than 20 levels.',
+                  )
+                : t('Введите объект JSON или очистите поле.', 'Enter a JSON object or clear the field.')}
+        </small>
+      )}
     </div>
   )
+}
+
+function useEditor<T extends Model | Preset>(initial: T | (() => T)) {
+  const t = useT()
+  const { check, refresh, confirm } = useWorkspace()
+  const [item, set] = useState<T>(initial)
+  const [clean, setClean] = useState(item)
+  const [valid, setValid] = useState(true)
+  const [saved, mark] = useState(false)
+  const [saving, busy] = useState(false)
+  function replace(next: T) {
+    set(next)
+    setClean(next)
+    setValid(true)
+    mark(false)
+  }
+  function select(next: T) {
+    if (!valid || JSON.stringify(item) !== JSON.stringify(clean)) {
+      confirm(t('Отменить несохранённые изменения?', 'Discard unsaved changes?'), () => replace(next))
+    } else replace(next)
+  }
+  async function save(value: T, write: (value: T) => Promise<Result<void>>) {
+    busy(true)
+    try {
+      if (check(await write(value))) {
+        setClean(value)
+        set((current) => (current === item ? value : current))
+        mark(true)
+        await refresh()
+      }
+    } finally {
+      busy(false)
+    }
+  }
+  return {
+    item,
+    set,
+    select,
+    replace,
+    save,
+    valid,
+    setValid,
+    saved: saved && item === clean && valid,
+    saving,
+  }
 }
 
 export function Models() {
   const t = useT()
   const { state, model, check, refresh, confirm } = useWorkspace()
   const [query, search] = useState('')
-  const [m, set] = useState(model ?? state.models[0] ?? blankModel(state.providers[0]?.id ?? ''))
-  const [saved, mark] = useState(false)
-  const patch = (changes: Partial<Model>) => {
-    set({ ...m, ...changes })
-    mark(false)
-  }
+  const editor = useEditor(() => model ?? state.models[0] ?? blankModel(state.providers[0]?.id ?? ''))
+  const { item: m, set, saved, saving } = editor
+  const patch = (changes: Partial<Model>) => set({ ...m, ...changes })
   const manual = m.manual
+  const normalized = normalizeEfforts(manual)
+  const efforts = normalized.reasoningEfforts ?? []
+  const invalidEfforts = efforts.length > 100 || efforts.some((value) => value.length > 512)
+  const invalidLimits =
+    !numberInRange('maxTokens', manual.contextWindow) || !numberInRange('maxTokens', manual.maxOutputTokens)
+  const invalidMultiplier = !numberInRange('multiplier', m.multiplier)
+  const apiId = m.apiId.trim()
+  const duplicate = state.models.some(
+    (x) => x.id !== m.id && x.providerId === m.providerId && x.apiId === apiId,
+  )
+  function save() {
+    return editor.save({ ...m, apiId, name: m.name.trim() || apiId, manual: normalized }, api.models.save)
+  }
   const flags = {
     textInput: t('Текст', 'Text'),
     visionInput: t('Изображения', 'Vision'),
@@ -150,10 +253,7 @@ export function Models() {
     (x.name + ' ' + x.group + ' ' + x.apiId).toLowerCase().includes(query.toLowerCase()),
   )
   const existing = state.models.some((x) => x.id === m.id)
-  const add = () => {
-    set(blankModel(state.providers[0]?.id ?? ''))
-    mark(false)
-  }
+  const add = () => editor.select(blankModel(m.providerId))
   if (!state.providers.length) return <p>{t('Сначала добавьте провайдера.', 'Add a provider first.')}</p>
   return (
     <>
@@ -164,7 +264,7 @@ export function Models() {
           value={query}
           onChange={(e) => search(e.target.value)}
         />
-        <button className="outline" onClick={add}>
+        <button className="outline" disabled={saving} onClick={add}>
           <Plus />
           {t('Добавить', 'Add')}
         </button>
@@ -172,10 +272,8 @@ export function Models() {
       <select
         aria-label={t('Модель', 'Model')}
         value={m.id}
-        onChange={(e) => {
-          set(state.models.find((x) => x.id === e.target.value)!)
-          mark(false)
-        }}
+        disabled={saving}
+        onChange={(e) => editor.select(state.models.find((x) => x.id === e.target.value)!)}
       >
         {!matches.some((x) => x.id === m.id) && (
           <option value={m.id}>{m.name || t('Новая модель', 'New model')}</option>
@@ -205,15 +303,29 @@ export function Models() {
         </label>
         <label>
           {t('ID модели', 'Model ID')}
-          <input value={m.apiId} disabled={existing} onChange={(e) => patch({ apiId: e.target.value })} />
+          <input
+            maxLength={512}
+            aria-invalid={duplicate}
+            value={m.apiId}
+            disabled={existing}
+            onChange={(e) => patch({ apiId: e.target.value })}
+          />
+          {duplicate && (
+            <small role="alert" className="danger">
+              {t(
+                'У провайдера уже есть модель с таким ID.',
+                'This provider already has a model with this ID.',
+              )}
+            </small>
+          )}
         </label>
         <label>
           {t('Имя', 'Name')}
-          <input value={m.name} onChange={(e) => patch({ name: e.target.value })} />
+          <input maxLength={512} value={m.name} onChange={(e) => patch({ name: e.target.value })} />
         </label>
         <label>
           {t('Группа', 'Group')}
-          <input value={m.group} onChange={(e) => patch({ group: e.target.value })} />
+          <input maxLength={512} value={m.group} onChange={(e) => patch({ group: e.target.value })} />
         </label>
         <label>
           {t('Множитель списания', 'Usage multiplier')}
@@ -221,11 +333,15 @@ export function Models() {
             type="number"
             min="0"
             step="any"
-            value={m.multiplier ?? ''}
-            onChange={(e) =>
-              patch({ multiplier: e.target.value === '' ? undefined : Number(e.target.value) })
-            }
+            value={displayNumber(m.multiplier)}
+            aria-invalid={invalidMultiplier}
+            onChange={(e) => patch({ multiplier: readNumber(e.target) })}
           />
+          {invalidMultiplier && (
+            <small role="alert" className="danger">
+              {t('Введите число от 0.', 'Enter a non-negative number.')}
+            </small>
+          )}
         </label>
         <button className={m.favorite ? 'selected' : ''} onClick={() => patch({ favorite: !m.favorite })}>
           <Star fill={m.favorite ? 'currentColor' : 'none'} />
@@ -239,7 +355,11 @@ export function Models() {
       <h3>{t('Возможности модели', 'Capabilities')}</h3>
       {(Object.keys(flags) as (keyof typeof flags)[]).map((k) => {
         const value = manual[k] ?? m.api[k]
-        const update = (v: unknown) => patch({ manual: { ...manual, [k]: v } })
+        const update = (v: unknown) => {
+          const next = { ...manual, [k]: v }
+          if (v === undefined) delete next[k]
+          patch({ manual: next })
+        }
         return (
           <div className="flag" key={k}>
             <div>
@@ -255,17 +375,20 @@ export function Models() {
             {k === 'reasoningEfforts' ? (
               <input
                 aria-label={flags[k]}
+                aria-invalid={invalidEfforts}
                 placeholder="low,medium,high"
                 value={value?.toString() ?? ''}
-                onChange={(e) => update(e.target.value.split(',').map((s) => s.trim()))}
+                onChange={(e) => update(e.target.value.split(','))}
               />
             ) : k === 'contextWindow' || k === 'maxOutputTokens' ? (
               <input
                 aria-label={flags[k]}
                 type="number"
                 min={1}
-                value={value?.toString() ?? ''}
-                onChange={(e) => update(e.target.value ? Number(e.target.value) : undefined)}
+                max={1_000_000_000}
+                aria-invalid={!numberInRange('maxTokens', manual[k])}
+                value={displayNumber(manual[k] ?? m.api[k])}
+                onChange={(e) => update(readNumber(e.target))}
               />
             ) : (
               <select
@@ -288,8 +411,30 @@ export function Models() {
           </div>
         )
       })}
+      {invalidLimits && (
+        <small role="alert" className="danger">
+          {t(
+            'Лимиты токенов должны быть целыми числами от 1 до 1 000 000 000.',
+            'Token limits must be whole numbers from 1 to 1,000,000,000.',
+          )}
+        </small>
+      )}
+      {invalidEfforts && (
+        <small role="alert" className="danger">
+          {t(
+            'Укажите до 100 уровней, каждый до 512 символов.',
+            'Enter up to 100 levels of up to 512 characters each.',
+          )}
+        </small>
+      )}
       <h3>{t('Параметры по умолчанию', 'Defaults')}</h3>
-      <Parameters key={m.id} model={m} params={m.params} change={(params) => patch({ params })} />
+      <Parameters
+        key={m.id}
+        onValidityChange={editor.setValid}
+        model={m}
+        params={m.params}
+        change={(params) => patch({ params })}
+      />
       {m.disabled.map((x) => (
         <button key={x} onClick={() => patch({ disabled: m.disabled.filter((v) => v !== x) })}>
           {t('Включить снова', 'Enable again')} · {x}
@@ -299,13 +444,16 @@ export function Models() {
         <button
           data-testid="save-model"
           className="primary"
-          disabled={!m.apiId.trim()}
-          onClick={async () => {
-            if (check(await api.models.save({ ...m, name: m.name || m.apiId }))) {
-              await refresh()
-              mark(true)
-            }
-          }}
+          disabled={
+            saving ||
+            !editor.valid ||
+            !apiId ||
+            duplicate ||
+            invalidMultiplier ||
+            invalidLimits ||
+            invalidEfforts
+          }
+          onClick={save}
         >
           {saved && <Check />}
           {saved ? t('Сохранено', 'Saved') : t('Сохранить', 'Save')}
@@ -313,11 +461,12 @@ export function Models() {
         {existing && (
           <button
             className="danger"
+            disabled={saving}
             onClick={() =>
               confirm(t('Удалить модель?', 'Remove model?'), async () => {
                 if (check(await api.models.remove(m.id))) {
                   await refresh()
-                  add()
+                  editor.replace(blankModel(m.providerId))
                 }
               })
             }
@@ -337,7 +486,8 @@ export function Presets() {
   function blank(): Preset {
     return { id: crypto.randomUUID(), name: '', description: '', template: '', params: {} }
   }
-  const [p, set] = useState(state.presets[0] ?? blank)
+  const editor = useEditor(state.presets[0] ?? blank)
+  const { item: p, set, saved, saving } = editor
   const existing = state.presets.some((x) => x.id === p.id)
   return (
     <>
@@ -345,7 +495,8 @@ export function Presets() {
         <select
           aria-label={t('Пресет', 'Preset')}
           value={p.id}
-          onChange={(e) => set(state.presets.find((x) => x.id === e.target.value)!)}
+          disabled={saving}
+          onChange={(e) => editor.select(state.presets.find((x) => x.id === e.target.value)!)}
         >
           {!existing && <option value={p.id}>{t('Новый пресет', 'New preset')}</option>}
           {state.presets.map((x) => (
@@ -354,18 +505,22 @@ export function Presets() {
             </option>
           ))}
         </select>
-        <button className="outline" onClick={() => set(blank())}>
+        <button className="outline" disabled={saving} onClick={() => editor.select(blank())}>
           <Plus />
           {t('Создать', 'Create')}
         </button>
       </div>
       <label>
         {t('Название', 'Name')}
-        <input value={p.name} onChange={(e) => set({ ...p, name: e.target.value })} />
+        <input maxLength={512} value={p.name} onChange={(e) => set({ ...p, name: e.target.value })} />
       </label>
       <label>
         {t('Описание', 'Description')}
-        <input value={p.description} onChange={(e) => set({ ...p, description: e.target.value })} />
+        <input
+          maxLength={5000}
+          value={p.description}
+          onChange={(e) => set({ ...p, description: e.target.value })}
+        />
       </label>
       <label>
         {t('Шаблон сообщения', 'Message template')}
@@ -375,28 +530,35 @@ export function Presets() {
             'Пример: переведи {{текст}} на {{язык}}',
             'Example: translate {{text}} into {{language}}',
           )}
+          maxLength={200000}
           value={p.template}
           onChange={(e) => set({ ...p, template: e.target.value })}
         />
       </label>
-      <Parameters key={p.id} params={p.params} change={(params) => set({ ...p, params })} />
+      <Parameters
+        key={p.id}
+        onValidityChange={editor.setValid}
+        params={p.params}
+        change={(params) => set({ ...p, params })}
+      />
       <div className="row">
         <button
           className="primary"
-          disabled={!p.name.trim()}
-          onClick={async () => {
-            if (check(await api.presets.save(p))) await refresh()
-          }}
+          data-testid="save-preset"
+          disabled={saving || !editor.valid || !p.name.trim()}
+          onClick={() => editor.save({ ...p, name: p.name.trim() }, api.presets.save)}
         >
-          {t('Сохранить', 'Save')}
+          {saved && <Check />}
+          {saved ? t('Сохранено', 'Saved') : t('Сохранить', 'Save')}
         </button>
         {existing && (
           <button
             className="danger"
+            disabled={saving}
             onClick={() =>
               confirm(t('Удалить пресет?', 'Remove preset?'), async () => {
                 if (check(await api.presets.remove(p.id))) {
-                  set(blank())
+                  editor.replace(blank())
                   await refresh()
                 }
               })
