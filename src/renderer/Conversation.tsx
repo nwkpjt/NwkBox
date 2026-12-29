@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
 import {
   ArrowUp,
+  Check,
   ChevronDown,
   FilePenLine,
   Paperclip,
@@ -11,7 +12,7 @@ import {
   X,
 } from 'lucide-react'
 import type { Update } from '../shared/ipc-contract'
-import type { Message, Preview, Problem, Attachment, Send, Params } from '../shared/types'
+import type { Model, Message, Preview, Problem, Attachment, Send, Params } from '../shared/types'
 import { Bubble, FileChip } from './Transcript'
 import { Brand, Dialog, Icon, Feedback, useT } from './ui'
 import { api, useWorkspace } from './workspace'
@@ -19,37 +20,79 @@ import { Parameters } from './Models'
 
 function ModelPicker({ close }: { close: () => void }) {
   const t = useT()
-  const { state, saveChat, model, setup } = useWorkspace()
+  const { state, chat, saveChat, model, setup } = useWorkspace()
   const [term, search] = useState('')
+  const providers = new Map(state.providers.map((p) => [p.id, p.name]))
+  const query = term.trim().toLowerCase()
   const options = state.models
-    .filter((x) => [x.name, x.apiId, x.group].join(' ').toLowerCase().includes(term.toLowerCase()))
+    .filter((x) =>
+      [x.name, x.apiId, x.group, providers.get(x.providerId)].join(' ').toLowerCase().includes(query),
+    )
     .sort((a, b) => Number(b.favorite) - Number(a.favorite) || a.group.localeCompare(b.group))
+  function choose(next: Model) {
+    if (model?.id !== next.id) saveChat({ modelId: next.id })
+    close()
+  }
+  const list = useRef<HTMLDivElement>(null)
+  const searchBox = useRef<HTMLInputElement>(null)
+  const hint = t('Поиск по модели, группе или провайдеру', 'Search model, group or provider')
   return (
     <Dialog title={t('Выбор модели', 'Choose model')} close={close}>
       <div className="flow">
         <input
           autoFocus
+          ref={searchBox}
+          data-testid="model-search"
           type="search"
+          aria-label={hint}
           value={term}
-          placeholder={t('Поиск по модели или группе', 'Search model or group')}
+          placeholder={hint}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return
+            if (event.key === 'Enter' && options.length) choose(options[0])
+            if (event.key === 'ArrowDown') {
+              event.preventDefault()
+              list.current?.querySelector('button')?.focus()
+            }
+          }}
           onChange={(e) => search(e.target.value)}
         />
-        <div className="choices">
+        <div
+          className="choices"
+          ref={list}
+          onKeyDown={(event) => {
+            if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+            event.preventDefault()
+            const button = (event.target as HTMLElement).closest('button')
+            const next =
+              event.key === 'ArrowDown' ? button?.nextElementSibling : button?.previousElementSibling
+            if (next instanceof HTMLButtonElement) next.focus()
+            else if (event.key === 'ArrowUp') searchBox.current?.focus()
+          }}
+        >
+          {!options.length && (
+            <p role="status">
+              {state.models.length
+                ? t('Совпадений нет. Измените запрос.', 'No matches. Try another search.')
+                : t('Добавьте модель в настройках.', 'Add a model in settings.')}
+            </p>
+          )}
           {options.map((x) => (
             <button
               key={x.id}
               className={model?.id === x.id ? 'selected' : ''}
-              onClick={() => {
-                saveChat({ modelId: x.id })
-                close()
-              }}
+              aria-current={model?.id === x.id}
+              onClick={() => choose(x)}
             >
               {x.favorite && <Star />}
               <span>
                 {x.name || x.apiId}
                 <small>
                   {[
-                    state.providers.find((p) => p.id === x.providerId)?.name,
+                    providers.get(x.providerId),
+                    x.name && x.name !== x.apiId ? x.apiId : '',
+                    (x.manual.visionInput ?? x.api.visionInput) === 'yes' ? t('Изображения', 'Vision') : '',
+                    (x.manual.reasoning ?? x.api.reasoning) === 'yes' ? t('Рассуждения', 'Reasoning') : '',
                     x.group,
                     x.missing ? t('Нет в списке API', 'Not listed by API') : '',
                   ]
@@ -57,9 +100,18 @@ function ModelPicker({ close }: { close: () => void }) {
                     .join(' · ')}
                 </small>
               </span>
+              {model?.id === x.id && <Check aria-hidden />}
             </button>
           ))}
         </div>
+        {model && chat?.leaf && options.some((x) => x.providerId !== model.providerId) && (
+          <small>
+            {t(
+              'При следующей отправке выбранный провайдер получит контекст этой ветки и вложения.',
+              'The selected provider will receive this branch’s context and attachments on the next send.',
+            )}
+          </small>
+        )}
         <button
           className="outline"
           onClick={() => {
@@ -121,6 +173,7 @@ function RequestDrawer({
   const t = useT()
   const [params, change] = useState<Params>(chat!.params)
   const [version, reset] = useState(0)
+  const [showJson, setShowJson] = useState(false)
   return (
     <Dialog title={t('Параметры чата', 'Chat parameters')} close={close} style="drawer">
       <div className="flow">
@@ -182,14 +235,15 @@ function RequestDrawer({
                 </div>
               ))}
             </div>
-            <details>
+            <details onToggle={(e) => setShowJson(e.currentTarget.open)}>
               <summary>{t('Предпросмотр JSON', 'Preview JSON')}</summary>
               <pre className="plain">
-                {JSON.stringify(
-                  preview.body,
-                  (_, v) => (typeof v === 'string' && v.startsWith('data:image/') ? '[image]' : v),
-                  2,
-                )}
+                {showJson &&
+                  JSON.stringify(
+                    preview.body,
+                    (_, v) => (typeof v === 'string' && v.startsWith('data:image/') ? '[image]' : v),
+                    2,
+                  )}
               </pre>
             </details>
           </>
@@ -207,6 +261,7 @@ export function Conversation({ update, target }: { update?: Update; target?: { m
   const provider = state.providers.find((p) => p.id === model?.providerId)
   const preset = state.presets.find((p) => p.id === chat.presetId)
   const [panel, open] = useState<'params' | 'model' | 'template'>()
+  const [loading, setLoading] = useState(!!chat.leaf)
   const [messages, setMessages] = useState<Message[]>([])
   const [request, setRequest] = useState<string>()
   const [submitting, submit] = useState(false)
@@ -227,12 +282,17 @@ export function Conversation({ update, target }: { update?: Update; target?: { m
   const draft = editing?.text ?? chat.draft
   const change = (text: string) => (editing ? edit({ ...editing, text }) : saveChat({ draft: text }))
   const files = editing?.attachments ?? attachments
-  const setFiles = (next: Attachment[]) => (editing ? edit({ ...editing, attachments: next }) : attach(next))
+  function setFiles(next: Attachment[]) {
+    if (editing) edit((current) => current && { ...current, attachments: next })
+    else attach(next)
+  }
   const payload: Send = { chatId: chat.id, text: draft, attachments: files, editId: editing?.id }
   async function reload() {
     const seq = ++latest.current
     const result = await api.messages.list(chat.id)
-    if (seq === latest.current && check(result)) {
+    if (seq !== latest.current) return
+    setLoading(false)
+    if (check(result)) {
       setMessages(result.value)
       if (!result.value.some((m) => m.status === 'streaming')) setRequest(undefined)
     }
@@ -254,6 +314,7 @@ export function Conversation({ update, target }: { update?: Update; target?: { m
     let live = true
     const timer = setTimeout(async () => {
       if (!model) {
+        report(undefined)
         view(undefined)
         return
       }
@@ -290,13 +351,17 @@ export function Conversation({ update, target }: { update?: Update; target?: { m
     }
     saveChat({ leaf: leaf.id })
   }
+  const visited = useRef<typeof target>(undefined)
   useEffect(() => {
-    if (!target || !messages.length) return
+    if (!target || visited.current === target || !messages.length) return
     const index = chain.findIndex((x) => x.id === target.messageId)
     const match = messages.find((x) => x.id === target.messageId)
     if (index === -1 && match && !busy) branch(match)
-    else if (index >= 0) timeline.current?.scrollToIndex({ index, align: 'center' })
-  }, [target, messages, chat.leaf])
+    else if (index >= 0) {
+      visited.current = target
+      timeline.current?.scrollToIndex({ index, align: 'center' })
+    }
+  }, [target, messages, chat.leaf, busy])
   async function send(data: Send = payload) {
     if (busy || extracting) return
     submit(true)
@@ -408,7 +473,11 @@ export function Conversation({ update, target }: { update?: Update; target?: { m
           </Icon>
         </div>
       </header>
-      {chain.length ? (
+      {loading ? (
+        <div className="center" role="status">
+          {t('Загружаем историю…', 'Loading history…')}
+        </div>
+      ) : chain.length ? (
         <Virtuoso
           className="timeline"
           ref={timeline}
@@ -476,7 +545,11 @@ export function Conversation({ update, target }: { update?: Update; target?: { m
           {editing && (
             <div className="row spread">
               {t('Редактирование в новой ветке', 'Editing in a new branch')}
-              <Icon label={t('Отмена', 'Cancel')} onClick={() => edit(undefined)}>
+              <Icon
+                label={t('Отмена', 'Cancel')}
+                disabled={extracting || submitting}
+                onClick={() => edit(undefined)}
+              >
                 <X />
               </Icon>
             </div>
@@ -487,10 +560,15 @@ export function Conversation({ update, target }: { update?: Update; target?: { m
                 <div className="row" key={f.id}>
                   <FileChip
                     file={f}
-                    change={(text) => setFiles(files.map((x) => (x.id === f.id ? { ...x, text } : x)))}
+                    change={
+                      extracting || submitting
+                        ? undefined
+                        : (text) => setFiles(files.map((x) => (x.id === f.id ? { ...x, text } : x)))
+                    }
                   />
                   <Icon
-                    label={t('Убрать', 'Remove')}
+                    label={t('Убрать', 'Remove') + ' ' + f.name}
+                    disabled={extracting || submitting}
                     onClick={() => setFiles(files.filter((x) => x.id !== f.id))}
                   >
                     <X />
@@ -502,6 +580,9 @@ export function Conversation({ update, target }: { update?: Update; target?: { m
           <textarea
             id="composer"
             data-testid="composer"
+            aria-label={t('Сообщение', 'Message')}
+            aria-keyshortcuts="Control+L"
+            maxLength={1000000}
             rows={2}
             ref={input}
             value={draft}

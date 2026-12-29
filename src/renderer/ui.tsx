@@ -1,6 +1,6 @@
-import { createContext, useContext, useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ButtonHTMLAttributes, ReactNode } from 'react'
-import { Check, Copy, X } from 'lucide-react'
+import { Check, Copy, TriangleAlert, X } from 'lucide-react'
 import type { Problem } from '../shared/types'
 
 export const Locale = createContext<'ru' | 'en'>('ru')
@@ -60,18 +60,37 @@ export function Icon({
 
 export function CopyText({ value }: { value: string }) {
   const t = useT()
-  const [done, setDone] = useState(false)
+  const [status, setStatus] = useState<'idle' | 'copied' | 'failed'>('idle')
+  useEffect(() => {
+    if (status === 'idle') return
+    const timer = setTimeout(() => setStatus('idle'), 2500)
+    return () => clearTimeout(timer)
+  }, [status])
+  const label = {
+    idle: t('Копировать', 'Copy'),
+    copied: t('Скопировано', 'Copied'),
+    failed: t('Не удалось скопировать', 'Copy failed'),
+  }[status]
   return (
-    <Icon
-      label={done ? t('Скопировано', 'Copied') : t('Копировать', 'Copy')}
-      onClick={async () => {
-        await navigator.clipboard.writeText(value)
-        setDone(true)
-        setTimeout(() => setDone(false), 1800)
-      }}
-    >
-      {done ? <Check /> : <Copy />}
-    </Icon>
+    <>
+      <Icon
+        disabled={!value}
+        label={label}
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(value)
+            setStatus('copied')
+          } catch {
+            setStatus('failed')
+          }
+        }}
+      >
+        {status === 'copied' ? <Check /> : status === 'failed' ? <TriangleAlert /> : <Copy />}
+      </Icon>
+      <span className="sr-only" role="status">
+        {status !== 'idle' && label}
+      </span>
+    </>
   )
 }
 
@@ -88,9 +107,11 @@ export function Dialog({
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const t = useT()
-  useEffect(() => {
+  // Close while the dialog is attached so the browser restores focus to the opener.
+  useLayoutEffect(() => {
     const target = ref.current!
     target.showModal()
+    target.querySelector<HTMLInputElement>('.flow:has(> .choices) input[type="search"]')?.focus()
     return () => target.close()
   }, [])
   return (

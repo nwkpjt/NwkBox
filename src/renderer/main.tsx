@@ -12,6 +12,8 @@ import { Preferences } from './Settings'
 import { Sidebar } from './Sidebar'
 import { Conversation } from './Conversation'
 
+const compact = window.matchMedia('(width < 760px)')
+
 function App() {
   const [state, setState] = useState<Snapshot>()
   const latest = useRef<Snapshot>(undefined)
@@ -19,7 +21,7 @@ function App() {
   const [error, fail] = useState<Problem>()
   const [ask, prompt] = useState<{ label: string; action: () => void }>()
   const [connected, connect] = useState(new Set<string>())
-  const [collapsed, collapse] = useState(window.innerWidth < 760)
+  const [collapsed, collapse] = useState(compact.matches)
   const [requests, setRequests] = useState<Record<string, Update>>({})
   const [target, jump] = useState<{ id: string; messageId: string }>()
   const t: Translate = (ru, en) => (state?.settings.lang === 'en' ? en : ru)
@@ -33,6 +35,12 @@ function App() {
     document.documentElement.dataset.theme = snapshot.settings.theme
     document.documentElement.lang = snapshot.settings.lang
   }
+  useEffect(() => {
+    const adapt = () => collapse(compact.matches)
+    adapt()
+    compact.addEventListener('change', adapt)
+    return () => compact.removeEventListener('change', adapt)
+  }, [])
   async function refresh() {
     const result = await api.app.state()
     if (check(result)) update(result.value)
@@ -67,8 +75,9 @@ function App() {
   }
   async function openChat(id: string, messageId?: string) {
     jump(messageId ? { id, messageId } : undefined)
-    if (window.innerWidth < 760) collapse(true)
+    if (compact.matches) collapse(true)
     await settings({ lastChat: id })
+    if (!messageId) requestAnimationFrame(() => document.getElementById('composer')?.focus())
   }
   async function newChat(modelId?: string) {
     const id = crypto.randomUUID()
@@ -134,7 +143,22 @@ function App() {
     return (
       <div className="center">
         <Brand size={46} />
-        {error ? <Feedback error={error} /> : <span>NwkBox</span>}
+        {error ? (
+          <>
+            <Feedback error={error} />
+            <button
+              className="outline"
+              onClick={() => {
+                fail(undefined)
+                refresh()
+              }}
+            >
+              {t('Повторить', 'Retry')}
+            </button>
+          </>
+        ) : (
+          <span role="status">{t('Открываем профиль…', 'Opening profile…')}</span>
+        )}
       </div>
     )
   const connection = (id: string, status: boolean) =>

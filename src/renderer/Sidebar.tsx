@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Archive,
+  Check,
   Ellipsis,
   Folder,
   FolderPlus,
+  FolderOpen,
   MessageSquare,
   PanelLeftClose,
   Pin,
@@ -11,28 +13,26 @@ import {
   Settings2,
   SquarePen,
   Trash2,
+  X,
 } from 'lucide-react'
 import type { Chat, SearchHit } from '../shared/types'
+import type { Result } from '../shared/ipc-contract'
 import { api, useWorkspace } from './workspace'
-import { Brand, Dialog, Icon, useT } from './ui'
+import { Brand, Dialog, Feedback, Icon, useT } from './ui'
 
-export function Sidebar({ collapse }: { collapse: () => void }) {
+function Results({ query }: { query: string }) {
   const t = useT()
-  const { state, settings, check, chat, saveChat, refresh, confirm, newChat, openChat, setup } =
-    useWorkspace()
-  const [width, resize] = useState(state.settings.sidebarWidth)
-  const [query, search] = useState('')
-  const [hits, show] = useState<SearchHit[]>([])
-  const [archived, archive] = useState(false)
-  const [edit, setEdit] = useState<Chat>()
-  const [folder, setFolder] = useState('')
-  const [closed, fold] = useState<string[]>([])
+  const { state, openChat } = useWorkspace()
+  const [result, setResult] = useState<Result<SearchHit[]>>()
+  const titles = useMemo(() => new Map(state.chats.map((c) => [c.id, c.title])), [state.chats])
   useEffect(() => {
     let live = true
     const timer = setTimeout(async () => {
-      if (query.trim()) {
-        const r = await api.chats.search(query)
-        if (live && r.ok) show(r.value)
+      try {
+        const response = await api.chats.search(query)
+        if (live) setResult(response)
+      } catch {
+        if (live) setResult({ ok: false, error: { kind: 'storage', detail: '' } })
       }
     }, 150)
     return () => {
@@ -40,9 +40,52 @@ export function Sidebar({ collapse }: { collapse: () => void }) {
       clearTimeout(timer)
     }
   }, [query, state.chats])
-  const chats = state.chats
-    .filter((c) => c.archived === archived)
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+
+  if (result && !result.ok) return <Feedback error={result.error} />
+  const hits = result?.value
+  return (
+    <>
+      <div role="status" className="search-status">
+        {!hits
+          ? t('Поиск…', 'Searching…')
+          : hits.length
+            ? t('Результаты', 'Results') + ' · ' + hits.length
+            : t('Ничего не найдено', 'No results')}
+      </div>
+      {hits?.map((hit) => (
+        <button
+          className="hit"
+          key={hit.messageId ?? hit.chatId}
+          onClick={() => openChat(hit.chatId, hit.messageId)}
+        >
+          <span>{titles.get(hit.chatId)}</span>
+          {hit.messageId && <small>{hit.snippet}</small>}
+        </button>
+      ))}
+    </>
+  )
+}
+
+export function Sidebar({ collapse }: { collapse: () => void }) {
+  const t = useT()
+  const { state, settings, check, chat, saveChat, refresh, confirm, newChat, openChat, setup } =
+    useWorkspace()
+  const [width, resize] = useState(Math.min(410, Math.max(220, state.settings.sidebarWidth)))
+  const [query, search] = useState('')
+  const searchInput = useRef<HTMLInputElement>(null)
+  const history = useRef<HTMLDivElement>(null)
+  const [archived, archive] = useState(false)
+  const [edit, setEdit] = useState<Chat>()
+  const [folder, setFolder] = useState('')
+  const [closed, fold] = useState<string[]>([])
+  const chats = useMemo(
+    () =>
+      state.chats
+        .filter((c) => c.archived === archived)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    [state.chats, archived],
+  )
+  const term = query.trim()
   const button = (c: Chat) => (
     <div
       className={'chat-link row ' + (chat?.id === c.id ? 'selected' : '')}
@@ -52,7 +95,12 @@ export function Sidebar({ collapse }: { collapse: () => void }) {
         setEdit(c)
       }}
     >
-      <button className="grow" onClick={() => openChat(c.id)}>
+      <button
+        className="grow"
+        title={c.title}
+        aria-current={chat?.id === c.id ? 'page' : undefined}
+        onClick={() => openChat(c.id)}
+      >
         {c.pinned ? <Pin /> : <MessageSquare />}
         <span>{c.title}</span>
       </button>
@@ -69,7 +117,34 @@ export function Sidebar({ collapse }: { collapse: () => void }) {
       }
     })
   return (
-    <aside className="sidebar" style={{ width }}>
+    <aside
+      className="sidebar"
+      aria-label={t('История чатов', 'Chat history')}
+      style={{ width }}
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return
+        const input = searchInput.current
+        const list = history.current
+        if (!input || !list || (e.target !== input && !list.contains(e.target as Node)) || !query) return
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          search('')
+          input.focus()
+          return
+        }
+        if (!term || !['ArrowDown', 'ArrowUp', 'Enter'].includes(e.key)) return
+        const buttons = Array.from(list.querySelectorAll<HTMLButtonElement>('.hit'))
+        if (e.key === 'Enter') {
+          if (e.target === input) buttons[0]?.click()
+          return
+        }
+        e.preventDefault()
+        const index = buttons.findIndex((button) => button === e.target)
+        if (e.key === 'ArrowDown') buttons[index + 1]?.focus()
+        else if (index === 0) input.focus()
+        else buttons[index < 0 ? buttons.length - 1 : index - 1]?.focus()
+      }}
+    >
       <div className="row spread">
         <strong className="wordmark">
           <Brand /> NwkBox
@@ -94,26 +169,22 @@ export function Sidebar({ collapse }: { collapse: () => void }) {
       <div className="query">
         <Search />
         <input
+          ref={searchInput}
           id="search"
+          aria-label={t('Поиск по чатам', 'Search chats')}
+          aria-keyshortcuts="Control+K"
+          maxLength={512}
           type="search"
           data-testid="search"
           value={query}
           onChange={(e) => search(e.target.value)}
           placeholder={t('Поиск по чатам', 'Search chats')}
         />
+        {!query && <kbd aria-hidden>Ctrl K</kbd>}
       </div>
-      <div className="history">
-        {query.trim() ? (
-          hits.length ? (
-            hits.map((x, i) => (
-              <button className="hit" key={i} onClick={() => openChat(x.chatId, x.messageId)}>
-                {state.chats.find((c) => c.id === x.chatId)?.title}
-                <small>{x.snippet}</small>
-              </button>
-            ))
-          ) : (
-            <p>{t('Ничего не найдено', 'No results')}</p>
-          )
+      <div className="history" ref={history}>
+        {term ? (
+          <Results key={term} query={term} />
         ) : (
           <>
             {chats.some((x) => x.pinned) && <h4>{t('Закреплено', 'Pinned')}</h4>}
@@ -126,6 +197,7 @@ export function Sidebar({ collapse }: { collapse: () => void }) {
             </div>
             {folder && (
               <form
+                className="row compact"
                 onSubmit={async (e) => {
                   e.preventDefault()
                   if (
@@ -139,6 +211,8 @@ export function Sidebar({ collapse }: { collapse: () => void }) {
               >
                 <input
                   autoFocus
+                  maxLength={512}
+                  placeholder={t('Имя папки', 'Folder name')}
                   aria-label={t('Имя папки', 'Folder name')}
                   value={folder.trimStart()}
                   onKeyDown={(e) => {
@@ -146,6 +220,12 @@ export function Sidebar({ collapse }: { collapse: () => void }) {
                   }}
                   onChange={(e) => setFolder(' ' + e.target.value)}
                 />
+                <Icon type="submit" disabled={!folder.trim()} label={t('Создать папку', 'Create folder')}>
+                  <Check />
+                </Icon>
+                <Icon label={t('Отмена', 'Cancel')} onClick={() => setFolder('')}>
+                  <X />
+                </Icon>
               </form>
             )}
             {state.folders.map((f) => (
@@ -153,11 +233,13 @@ export function Sidebar({ collapse }: { collapse: () => void }) {
                 <div className="row chat-link">
                   <button
                     className="grow"
+                    title={f.name}
+                    aria-expanded={!closed.includes(f.id)}
                     onClick={() =>
                       fold(closed.includes(f.id) ? closed.filter((id) => id !== f.id) : [...closed, f.id])
                     }
                   >
-                    <Folder />
+                    {closed.includes(f.id) ? <Folder /> : <FolderOpen />}
                     <span>{f.name}</span>
                   </button>
                   <Icon
@@ -186,6 +268,7 @@ export function Sidebar({ collapse }: { collapse: () => void }) {
       </div>
       <footer>
         <button
+          aria-pressed={archived}
           className={archived ? 'selected' : ''}
           onClick={() => {
             archive(!archived)
@@ -203,6 +286,20 @@ export function Sidebar({ collapse }: { collapse: () => void }) {
       </footer>
       <div
         className="resizer"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={t('Ширина панели', 'Sidebar width')}
+        aria-valuemin={220}
+        aria-valuemax={410}
+        aria-valuenow={width}
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return
+          e.preventDefault()
+          const next = Math.min(410, Math.max(220, width + (e.key === 'ArrowLeft' ? -10 : 10)))
+          resize(next)
+          settings({ sidebarWidth: next })
+        }}
         onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
         onPointerMove={(e) => {
           if (e.currentTarget.hasPointerCapture(e.pointerId)) resize(Math.min(410, Math.max(220, e.clientX)))
@@ -214,7 +311,11 @@ export function Sidebar({ collapse }: { collapse: () => void }) {
           <div className="flow">
             <label>
               {t('Название', 'Name')}
-              <input value={edit.title} onChange={(e) => setEdit({ ...edit, title: e.target.value })} />
+              <input
+                maxLength={512}
+                value={edit.title}
+                onChange={(e) => setEdit({ ...edit, title: e.target.value })}
+              />
             </label>
             <label>
               {t('Папка', 'Folder')}

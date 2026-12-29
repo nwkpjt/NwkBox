@@ -111,7 +111,7 @@ export function FileChip({ file, change }: { file: Attachment; change?: (text: s
   const [view, show] = useState(false)
   return (
     <>
-      <button className="file" onClick={() => show(true)}>
+      <button className="file" title={file.name} onClick={() => show(true)}>
         {file.dataUrl ? <img alt="" src={file.dataUrl} /> : <Paperclip />}
         <span>
           {file.name} · {Math.ceil(file.size / 1024)} KB
@@ -147,6 +147,36 @@ export function FileChip({ file, change }: { file: Attachment; change?: (text: s
   )
 }
 
+const MessageTime = memo(function MessageTime({
+  value,
+  lang,
+  relative,
+}: {
+  value: string
+  lang: string
+  relative: boolean
+}) {
+  const [now, tick] = useState(Date.now)
+  useEffect(() => {
+    if (!relative) return
+    tick(Date.now())
+    const timer = setInterval(() => tick(Date.now()), 60000)
+    return () => clearInterval(timer)
+  }, [relative])
+  const date = new Date(value)
+  const minutes = Math.trunc((date.getTime() - now) / 60000)
+  const unit = Math.abs(minutes) >= 1440 ? 'day' : Math.abs(minutes) >= 60 ? 'hour' : 'minute'
+  const divisor = { day: 1440, hour: 60, minute: 1 }[unit]
+  const time = relative
+    ? new Intl.RelativeTimeFormat(lang, { numeric: 'auto' }).format(Math.trunc(minutes / divisor), unit)
+    : date.toLocaleString(lang, { dateStyle: 'short', timeStyle: 'short' })
+  return (
+    <time dateTime={value} title={date.toLocaleString(lang)}>
+      {time}
+    </time>
+  )
+})
+
 export function Bubble({
   m,
   siblings,
@@ -168,12 +198,10 @@ export function Bubble({
   const t = useT()
   const index = siblings.findIndex((x) => x.id === m.id)
   const user = m.role === 'user'
-  const date = new Date(m.createdAt)
-  const minutes = Math.round((date.getTime() - Date.now()) / 60000)
-  const time = state.settings.relativeTime
-    ? new Intl.RelativeTimeFormat(state.settings.lang, { numeric: 'auto' }).format(minutes, 'minute')
-    : date.toLocaleString(state.settings.lang, { dateStyle: 'short', timeStyle: 'short' })
-  const param = m.error?.param
+  // Messages store the provider name, not its ID. Don't mutate a different
+  // provider when model IDs are shared or the name is ambiguous.
+  const providers = m.error?.param ? state.providers.filter((p) => p.name === m.provider) : []
+  const param = providers.length === 1 && providers[0].id === model?.providerId ? m.error?.param : undefined
   const usage = m.usage
   const status = {
     completed: '',
@@ -187,16 +215,14 @@ export function Bubble({
       <div className="row author">
         {user ? <UserRound /> : <Brand size={18} />}
         <b>{user ? t('Вы', 'You') : m.model}</b>
-        <time dateTime={m.createdAt} title={date.toLocaleString()}>
-          {time}
-        </time>
+        <MessageTime value={m.createdAt} lang={state.settings.lang} relative={state.settings.relativeTime} />
         {m.excluded && <small>{t('Вне контекста', 'Excluded')}</small>}
       </div>
       <div className="prose">
         {m.reasoning && (
           <details>
             <summary>{t('Рассуждения', 'Reasoning')}</summary>
-            <div className="plain">{m.reasoning}</div>
+            <div className="plain reasoning">{m.reasoning}</div>
           </details>
         )}
         {user || m.status === 'streaming' ? (
@@ -280,7 +306,9 @@ export function Bubble({
         >
           {m.excluded ? <EyeOff /> : <Eye />}
         </Icon>
-        {status[m.status]}
+        <span role="status" className={'message-status ' + m.status}>
+          {status[m.status]}
+        </span>
         {usage && (
           <small>
             {t('Токены API', 'API tokens')} ↑ {usage.input ?? '—'} ↓ {usage.output ?? '—'}{' '}
