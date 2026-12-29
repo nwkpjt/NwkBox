@@ -1,4 +1,4 @@
-import { reserved } from '../shared/parameters'
+import { reserved, thinking } from '../shared/parameters'
 import type { Message, Model, Params, Preview, Provider } from '../shared/types'
 import { ProviderError } from './errors'
 
@@ -61,7 +61,8 @@ export function buildRequest(
   if (provider.includeUsage && streaming) body.stream_options = { include_usage: true }
   if (params.temperature !== undefined && caps.temperature !== 'no') body.temperature = params.temperature
   if (params.topP !== undefined && caps.topP !== 'no') body.top_p = params.topP
-  if (params.effort && caps.reasoning !== 'no') body.reasoning_effort = params.effort
+  const { effort } = thinking(model, params.effort)
+  if (effort) body.reasoning_effort = effort
   if (params.maxTokens !== undefined) body[provider.maxField] = params.maxTokens
   for (const [key, value] of Object.entries(params.extra ?? {})) {
     if (!reserved.test(key)) body[key] = value

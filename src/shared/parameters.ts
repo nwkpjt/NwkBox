@@ -1,4 +1,4 @@
-import type { Capabilities } from './types'
+import type { Capabilities, Model } from './types'
 
 export const reserved =
   /^(?:model|messages|stream|stream_options|authorization|headers?|api[-_]?key|token|access_token|password|secret|tools?|tool_choice|functions?|function_call|__proto__|constructor|prototype|temperature|top_p|max_tokens|max_completion_tokens|reasoning_effort)$/i
@@ -64,4 +64,22 @@ export function normalizeEfforts(manual: Capabilities) {
   if (efforts.length) result.reasoningEfforts = efforts
   else delete result.reasoningEfforts
   return result
+}
+
+// Keep the quick picker and the outgoing request in agreement, including when
+// a chat changes model but retains an effort supported by the previous one.
+export function thinking(model: Pick<Model, 'api' | 'manual' | 'disabled'>, requested?: string) {
+  const caps = { ...model.api, ...model.manual }
+  const disabled = model.disabled.includes('reasoning_effort')
+  const unavailable = disabled || caps.reasoning === 'no'
+  const levels = [...new Set(caps.reasoningEfforts?.map((s) => s.trim()).filter(Boolean))]
+  const mismatch = !!requested && !!levels.length && !levels.includes(requested)
+  return {
+    disabled,
+    unavailable,
+    mismatch,
+    unknown: !levels.length && caps.reasoning !== 'yes',
+    options: levels.length ? levels : ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+    effort: unavailable || mismatch ? undefined : requested,
+  }
 }

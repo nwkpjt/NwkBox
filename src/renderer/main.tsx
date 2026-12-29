@@ -115,10 +115,12 @@ function App() {
         !state?.settings.onboarded ||
         document.querySelector('dialog[open]') ||
         !(e.ctrlKey || e.metaKey) ||
-        e.shiftKey ||
+        (e.shiftKey && e.code !== 'KeyM') ||
         e.altKey
       )
         return
+      const menu = document.querySelector<HTMLElement>('#thinking-menu:popover-open')
+      if (menu && !e.shiftKey) menu.hidePopover()
       switch (e.code) {
         case 'KeyN':
           newChat()
@@ -131,7 +133,7 @@ function App() {
           setup('providers')
           break
         case 'KeyM':
-          document.getElementById('model')?.click()
+          document.getElementById(e.shiftKey ? 'thinking' : 'model')?.click()
           break
         case 'KeyL':
           document.getElementById('composer')?.focus()

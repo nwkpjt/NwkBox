@@ -99,6 +99,7 @@ export function Preferences({ tab, close }: { tab: Tab; close: () => void }) {
               ['Ctrl + N', t('Новый чат', 'New chat')],
               ['Ctrl + K', t('Поиск', 'Search')],
               ['Ctrl + M', t('Выбрать модель', 'Switch model')],
+              ['Ctrl + Shift + M', t('Уровень мышления', 'Reasoning effort')],
               ['Ctrl + ,', t('Настройки', 'Settings')],
               ['Ctrl + L', t('Ввод сообщения', 'Focus composer')],
               ['Shift + Enter', t('Новая строка', 'New line')],

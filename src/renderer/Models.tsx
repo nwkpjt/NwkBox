@@ -3,7 +3,7 @@ import { Check, Plus, RotateCcw, Star, Trash2 } from 'lucide-react'
 import { Icon, useT } from './ui'
 import type { Params, Model, Preset } from '../shared/types'
 import type { Result } from '../shared/ipc-contract'
-import { normalizeEfforts, numberInRange, parseExtra } from '../shared/parameters'
+import { thinking, normalizeEfforts, numberInRange, parseExtra } from '../shared/parameters'
 import { api, useWorkspace } from './workspace'
 import { blankModel } from './Providers'
 
@@ -56,7 +56,11 @@ export function Parameters({
   ] as const
   const valid = !extraError && fields.every(([field, , max]) => numberInRange(field, params[field], max))
   useLayoutEffect(() => onValidityChange?.(valid), [valid, onValidityChange])
-  const noEffort = caps.reasoning === 'no' || model?.disabled.includes('reasoning_effort')
+  const {
+    options,
+    unavailable: noEffort,
+    mismatch,
+  } = thinking(model ?? { api: {}, manual: {}, disabled: [] }, params.effort)
   return (
     <div className="stack">
       <label>
@@ -110,24 +114,14 @@ export function Parameters({
           onChange={(e) => patch({ effort: e.target.value || undefined })}
         >
           <option value="">{auto}</option>
-          {Array.from(
-            new Set([
-              ...(caps.reasoningEfforts?.map((s) => s.trim()) ?? [
-                'none',
-                'minimal',
-                'low',
-                'medium',
-                'high',
-                'xhigh',
-                'max',
-              ]),
-              params.effort,
-            ]),
-          )
-            .filter((x) => x && x.length <= 512)
-            .map((x) => (
-              <option key={x}>{x}</option>
-            ))}
+          {mismatch && (
+            <option disabled value={params.effort}>
+              {params.effort} · {t('Недоступно', 'Unavailable')}
+            </option>
+          )}
+          {options.map((value) => (
+            <option key={value}>{value}</option>
+          ))}
         </select>
       </label>
       <details>

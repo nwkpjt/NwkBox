@@ -16,6 +16,7 @@ import type { Model, Message, Preview, Problem, Attachment, Send, Params } from 
 import { Bubble, FileChip } from './Transcript'
 import { Brand, Dialog, Icon, Feedback, useT } from './ui'
 import { api, useWorkspace } from './workspace'
+import { Thinking } from './Thinking'
 import { Parameters } from './Models'
 
 function ModelPicker({ close }: { close: () => void }) {
@@ -610,8 +611,8 @@ export function Conversation({
           )}
         />
       ) : (
-        <div className="center">
-          <Brand size={44} />
+        <div className="center empty-chat">
+          <Brand size={50} />
           <h1>
             {model ? t('С чего начнём?', 'Where should we start?') : t('Выберите модель', 'Choose a model')}
           </h1>
@@ -752,6 +753,7 @@ export function Conversation({
               >
                 <Paperclip />
               </Icon>
+              <Thinking locked={submitting} />
               {extracting && (
                 <button
                   onClick={() => {

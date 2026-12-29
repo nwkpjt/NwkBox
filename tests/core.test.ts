@@ -384,3 +384,22 @@ describe('loopback integration', () => {
     await expect(iter.next()).rejects.toMatchObject({ kind })
   })
 })
+
+it('honours the current effort list, including custom levels and explicit none', () => {
+  const next = { ...model, api: { reasoningEfforts: ['low', 'high'] } }
+  expect(buildRequest(profile, next, { effort: 'medium' }, [message]).body).not.toHaveProperty(
+    'reasoning_effort',
+  )
+  const manual = { ...next, manual: { reasoningEfforts: ['none', 'research'] } }
+  for (const effort of ['none', 'research'])
+    expect(buildRequest(profile, manual, { effort }, [message]).body).toHaveProperty(
+      'reasoning_effort',
+      effort,
+    )
+  expect(buildRequest(profile, manual, { effort: 'low' }, [message]).body).not.toHaveProperty(
+    'reasoning_effort',
+  )
+  expect(
+    buildRequest(profile, { ...next, disabled: ['reasoning_effort'] }, { effort: 'high' }, [message]).body,
+  ).not.toHaveProperty('reasoning_effort')
+})
