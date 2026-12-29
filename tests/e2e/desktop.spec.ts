@@ -37,7 +37,12 @@ const server = createServer(async (req, res) => {
   const chunks = []
   for await (const chunk of req) chunks.push(chunk)
   const body = JSON.parse(Buffer.concat(chunks).toString())
-  requests.push({ ...body, route: req.url })
+  const expected = req.url === '/second/chat/completions' ? 'local-test-two' : 'local-test-one'
+  requests.push({
+    ...body,
+    route: req.url,
+    correctProviderKey: req.headers.authorization === 'Bearer ' + expected,
+  })
   const prompt = body.messages.at(-1).content
   if (prompt === 'await-first-token') return
   if (prompt === 'timeout' && requests.filter((r) => JSON.stringify(r).includes('timeout')).length === 1)
@@ -372,11 +377,20 @@ test('provider cancellation, keyboard model switching and stopping a pending res
   await expect(id('provider')).toBeEnabled()
   await expect(id('provider').locator('option:checked')).toHaveText('Local one')
   await id('base-url').fill(base + '/v1')
+  await id('api-key').fill('local-test-one')
   await id('connect').click()
+  await expect(id('select-model').locator('option')).toHaveCount(2)
+  await page.getByText('Enter a model ID manually').click()
+  await page.getByRole('textbox', { name: 'Model ID', exact: true }).fill('Atlas')
+  await page.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(id('finish')).toBeEnabled()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(id('select-model').locator('option')).toHaveCount(2)
   await id('finish').click()
   await id('composer').fill('await-first-token')
   await id('send').click()
   await expect.poll(() => requests.at(-1)?.route).toBe('/v1/chat/completions')
+  expect(requests.at(-1)?.correctProviderKey).toBe(true)
   await expect(id('user')).toContainText('await-first-token')
   await id('new-chat').click()
   await expect(id('user')).toHaveCount(0)
@@ -388,6 +402,7 @@ test('provider cancellation, keyboard model switching and stopping a pending res
   await id('provider').selectOption('new')
   await id('provider-name').fill('Local two')
   await id('base-url').fill(base + '/second')
+  await id('api-key').fill('local-test-two')
   await id('connect').click()
   await expect(page.getByRole('dialog')).toContainText('Connected. Models')
   await expect(id('provider').locator('option:checked')).toHaveText('Local two')
@@ -422,6 +437,7 @@ test('provider cancellation, keyboard model switching and stopping a pending res
     model: 'Atlas',
     reasoning_effort: 'high',
     route: '/second/chat/completions',
+    correctProviderKey: true,
   })
   expect(JSON.stringify(requests.at(-1)?.messages)).toContain('attachment text')
   await app.close()
