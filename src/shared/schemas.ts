@@ -208,6 +208,7 @@ export const schemas = {
   'app.open': [z.url({ protocol: /^https?$/ }).max(4096), empty],
   'providers.save': [z.strictObject({ provider: providerSchema, secret: secret.optional() }), empty],
   'providers.remove': [id, empty],
+  'providers.cancel': [id, empty],
   'providers.connect': [id, z.array(modelSchema)],
   'secrets.unlock': [z.strictObject({ id, password }), empty],
   'secrets.remove': [id, empty],

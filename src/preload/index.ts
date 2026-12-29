@@ -10,6 +10,7 @@ const bridge: Bridge = {
   providers: {
     save: method('providers.save'),
     connect: method('providers.connect'),
+    cancel: method('providers.cancel'),
     remove: method('providers.remove'),
   },
   secrets: { unlock: method('secrets.unlock'), remove: method('secrets.remove') },

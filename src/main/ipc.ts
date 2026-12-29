@@ -123,6 +123,7 @@ export function register(win: BrowserWindow, entry: string, db: Store, secrets: 
       db.removeProvider(id)
       secrets.remove(key)
     },
+    'providers.cancel': (id) => connecting.get(id)?.abort(),
     'providers.connect': async (id) => {
       if (connecting.has(id)) throw new ProviderError('busy', 'Connection')
       const provider = required(db.state().providers.find((p) => p.id === id))

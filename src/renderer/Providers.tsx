@@ -121,11 +121,22 @@ export function Providers({ onboarding = false }: { onboarding?: boolean }) {
   const t = useT()
   const { state } = useWorkspace()
   const [id, select] = useState(state.providers[0]?.id ?? 'new')
+  const [fresh, create] = useState(blankProvider)
+  const [busy, setBusy] = useState(false)
+  const current = state.providers.find((p) => p.id === id) ?? fresh
   return (
     <>
       <label>
         {t('Провайдер', 'Provider')}
-        <select data-testid="provider" value={id} onChange={(e) => select(e.target.value)}>
+        <select
+          data-testid="provider"
+          value={id}
+          disabled={busy}
+          onChange={(e) => {
+            if (e.target.value === 'new') create(blankProvider())
+            select(e.target.value)
+          }}
+        >
           {state.providers.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
@@ -135,10 +146,15 @@ export function Providers({ onboarding = false }: { onboarding?: boolean }) {
         </select>
       </label>
       <ProviderEditor
-        key={id}
-        current={state.providers.find((p) => p.id === id)}
+        key={current.id}
+        current={current}
+        busy={busy}
+        setBusy={setBusy}
         onboarding={onboarding}
-        select={select}
+        select={(next) => {
+          if (next === 'new') create(blankProvider())
+          select(next)
+        }}
       />
     </>
   )
@@ -146,28 +162,32 @@ export function Providers({ onboarding = false }: { onboarding?: boolean }) {
 
 function ProviderEditor({
   current,
+  busy,
+  setBusy,
   onboarding,
   select,
 }: {
-  current?: Provider
+  current: Provider
+  busy: boolean
+  setBusy: (value: boolean) => void
   onboarding: boolean
   select: (id: string) => void
 }) {
   const t = useT()
   const { state, check, refresh, confirm, connection, connected, newChat, settings } = useWorkspace()
-  const [p, set] = useState(current ?? blankProvider)
+  const [p, set] = useState(current)
   const [key, setKey] = useState('')
   const [headers, setHeaders] = useState('')
   const [password, setPassword] = useState('')
   const [mode, setMode] = useState<SecretMode>(state.osAvailable ? 'os' : 'session')
-  const [busy, setBusy] = useState(false)
+  const [connecting, setConnecting] = useState(false)
   const [error, setError] = useState<Problem>()
   const [manual, setManual] = useState('')
   const [selected, setSelected] = useState('')
   const [saved, setSaved] = useState(false)
   const existing = state.secrets[p.id] ?? 'none'
   const models = state.models.filter((m) => m.providerId === p.id && !m.missing)
-  const modelId = selected || models[0]?.id
+  const modelId = models.find((m) => m.id === selected)?.id ?? models[0]?.id
   const insecure =
     /^http:\/\//i.test(p.baseUrl.trim()) &&
     !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?(\/|$)/i.test(p.baseUrl.trim())
@@ -222,15 +242,18 @@ function ProviderEditor({
       setKey('')
       setHeaders('')
       setPassword('')
-      setSaved(true)
+      setSaved(false)
       connection(p.id, false)
       if (connect) {
+        setConnecting(true)
         const test = await api.providers.connect(p.id)
+        setConnecting(false)
         connection(p.id, test.ok)
         if (!test.ok) setError(test.error)
       }
       if (manualId) {
-        const m = blankModel(p.id, manualId)
+        const known = state.models.find((m) => m.providerId === p.id && m.apiId === manualId)
+        const m = known ? { ...known, missing: false } : blankModel(p.id, manualId)
         const added = await api.models.save(m)
         if (added.ok) {
           setSelected(m.id)
@@ -238,8 +261,10 @@ function ProviderEditor({
         } else setError(added.error)
       }
       await refresh()
-      if (!current && !connect && !manualId) select(p.id)
+      if (!old) select(p.id)
+      setSaved(true)
     } finally {
+      setConnecting(false)
       setBusy(false)
     }
   }
@@ -252,167 +277,175 @@ function ProviderEditor({
   }
   return (
     <>
-      <label>
-        {t('Название', 'Name')}
-        <input
-          data-testid="provider-name"
-          value={p.name}
-          onChange={(e) => change({ name: e.target.value })}
-        />
-      </label>
-      <label>
-        {t('Базовый адрес API', 'API base URL')}
-        <input
-          data-testid="base-url"
-          value={p.baseUrl}
-          placeholder="http://localhost:8080/v1"
-          onChange={(e) => change({ baseUrl: e.target.value, allowHttp: false })}
-        />
-      </label>
-      {p.baseUrl.startsWith('https://api.nwkai.store') && (
-        <small>
-          {t(
-            'Проверьте адрес и настройки NWKAI.STORE перед подключением.',
-            'Verify the NWKAI.STORE address and settings before connecting.',
-          )}
-        </small>
-      )}
-      {insecure && (
-        <label className="check warn">
+      <fieldset className="provider-fields" disabled={busy}>
+        <label>
+          {t('Название', 'Name')}
           <input
-            type="checkbox"
-            checked={p.allowHttp}
-            onChange={(e) => change({ allowHttp: e.target.checked })}
+            data-testid="provider-name"
+            value={p.name}
+            onChange={(e) => change({ name: e.target.value })}
           />
-          {t(
-            'Разрешить отправку ключа и сообщений по незашифрованному HTTP',
-            'Allow sending keys and messages over unencrypted HTTP',
-          )}
         </label>
-      )}
-      <label>
-        {t('Ключ API', 'API key')} · {secretLabel[existing]}
-        <input
-          type="password"
-          autoComplete="off"
-          data-testid="api-key"
-          value={key}
-          onChange={(e) => setKey(e.target.value)}
-          placeholder={existing === 'none' ? t('Необязательно', 'Optional') : '••••••••'}
-        />
-      </label>
-      <details>
-        <summary>{t('Заголовки и совместимость', 'Headers and compatibility')}</summary>
-        <div className="stack">
-          <label>
-            {t('Дополнительные заголовки (JSON)', 'Additional headers (JSON)')}
-            <input
-              type="password"
-              autoComplete="off"
-              value={headers}
-              onChange={(e) => setHeaders(e.target.value)}
-            />
-          </label>
-          <label>
-            {t('Путь списка моделей', 'Models path')}
-            <input value={p.modelsPath} onChange={(e) => change({ modelsPath: e.target.value })} />
-          </label>
-          <label>
-            {t('Поле лимита ответа', 'Output limit field')}
-            <select
-              value={p.maxField}
-              onChange={(e) => change({ maxField: e.target.value as Provider['maxField'] })}
-            >
-              <option>max_tokens</option>
-              <option>max_completion_tokens</option>
-            </select>
-          </label>
-          <label>
-            {t('Поля рассуждений через запятую', 'Reasoning fields, comma separated')}
-            <input
-              value={p.reasoningFields.join(',')}
-              onChange={(e) => change({ reasoningFields: e.target.value.split(',').map((s) => s.trim()) })}
-            />
-          </label>
-          <label className="check">
+        <label>
+          {t('Базовый адрес API', 'API base URL')}
+          <input
+            data-testid="base-url"
+            value={p.baseUrl}
+            placeholder="http://localhost:8080/v1"
+            onChange={(e) => change({ baseUrl: e.target.value, allowHttp: false })}
+          />
+        </label>
+        {p.baseUrl.startsWith('https://api.nwkai.store') && (
+          <small>
+            {t(
+              'Проверьте адрес и настройки NWKAI.STORE перед подключением.',
+              'Verify the NWKAI.STORE address and settings before connecting.',
+            )}
+          </small>
+        )}
+        {insecure && (
+          <label className="check warn">
             <input
               type="checkbox"
-              checked={p.includeUsage}
-              onChange={(e) => change({ includeUsage: e.target.checked })}
+              checked={p.allowHttp}
+              onChange={(e) => change({ allowHttp: e.target.checked })}
             />
-            stream_options.include_usage
+            {t(
+              'Разрешить отправку ключа и сообщений по незашифрованному HTTP',
+              'Allow sending keys and messages over unencrypted HTTP',
+            )}
           </label>
-          {(['connectTimeout', 'firstTimeout', 'idleTimeout'] as const).map((field, i) => (
-            <label key={field}>
-              {
-                [
-                  t('Подключение, с', 'Connection, s'),
-                  t('Первое событие, с', 'First event, s'),
-                  t('Пауза, с', 'Idle, s'),
-                ][i]
-              }
-              <input
-                type="number"
-                min={1}
-                value={p[field]}
-                onChange={(e) => change({ [field]: Number(e.target.value) })}
-              />
-            </label>
-          ))}
-        </div>
-      </details>
-      {(key || headers) && (
-        <>
-          {existing !== 'none' && (
-            <small>
-              {t(
-                'Новый ключ и заголовки заменят обе сохранённые настройки.',
-                'New credentials replace both the previous key and headers.',
-              )}
-            </small>
-          )}
-          <label>
-            {t('Хранение ключа', 'Key storage')}
-            <select value={mode} onChange={(e) => setMode(e.target.value as SecretMode)}>
-              <option value="session">{t('До выхода', 'Session')}</option>
-              {state.osAvailable && <option value="os">{t('Средствами ОС', 'Operating system')}</option>}
-              <option value="vault">{t('С паролем', 'Password vault')}</option>
-            </select>
-          </label>
-          {mode === 'vault' && (
-            <small>
-              {t(
-                'При утрате пароля ключи восстановить нельзя.',
-                'Keys cannot be recovered if you lose the password.',
-              )}
-            </small>
-          )}
-        </>
-      )}
-      {((mode === 'vault' && (key || headers)) || existing === 'locked') && (
+        )}
         <label>
-          {t('Пароль хранилища', 'Vault password')}
+          {t('Ключ API', 'API key')} · {secretLabel[existing]}
           <input
             type="password"
             autoComplete="off"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            data-testid="api-key"
+            value={key}
+            onChange={(e) => {
+              setSaved(false)
+              setKey(e.target.value)
+            }}
+            placeholder={existing === 'none' ? t('Необязательно', 'Optional') : '••••••••'}
           />
         </label>
-      )}
-      {existing === 'locked' && (
-        <button
-          className="outline"
-          onClick={async () => {
-            if (check(await api.secrets.unlock({ id: p.id, password }))) {
-              setPassword('')
-              await refresh()
-            }
-          }}
-        >
-          {t('Разблокировать', 'Unlock')}
-        </button>
-      )}
+        <details>
+          <summary>{t('Заголовки и совместимость', 'Headers and compatibility')}</summary>
+          <div className="stack">
+            <label>
+              {t('Дополнительные заголовки (JSON)', 'Additional headers (JSON)')}
+              <input
+                type="password"
+                autoComplete="off"
+                value={headers}
+                onChange={(e) => {
+                  setSaved(false)
+                  setHeaders(e.target.value)
+                }}
+              />
+            </label>
+            <label>
+              {t('Путь списка моделей', 'Models path')}
+              <input value={p.modelsPath} onChange={(e) => change({ modelsPath: e.target.value })} />
+            </label>
+            <label>
+              {t('Поле лимита ответа', 'Output limit field')}
+              <select
+                value={p.maxField}
+                onChange={(e) => change({ maxField: e.target.value as Provider['maxField'] })}
+              >
+                <option>max_tokens</option>
+                <option>max_completion_tokens</option>
+              </select>
+            </label>
+            <label>
+              {t('Поля рассуждений через запятую', 'Reasoning fields, comma separated')}
+              <input
+                value={p.reasoningFields.join(',')}
+                onChange={(e) => change({ reasoningFields: e.target.value.split(',').map((s) => s.trim()) })}
+              />
+            </label>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={p.includeUsage}
+                onChange={(e) => change({ includeUsage: e.target.checked })}
+              />
+              stream_options.include_usage
+            </label>
+            {(['connectTimeout', 'firstTimeout', 'idleTimeout'] as const).map((field, i) => (
+              <label key={field}>
+                {
+                  [
+                    t('Подключение, с', 'Connection, s'),
+                    t('Первое событие, с', 'First event, s'),
+                    t('Пауза, с', 'Idle, s'),
+                  ][i]
+                }
+                <input
+                  type="number"
+                  min={1}
+                  value={p[field]}
+                  onChange={(e) => change({ [field]: Number(e.target.value) })}
+                />
+              </label>
+            ))}
+          </div>
+        </details>
+        {(key || headers) && (
+          <>
+            {existing !== 'none' && (
+              <small>
+                {t(
+                  'Новый ключ и заголовки заменят обе сохранённые настройки.',
+                  'New credentials replace both the previous key and headers.',
+                )}
+              </small>
+            )}
+            <label>
+              {t('Хранение ключа', 'Key storage')}
+              <select value={mode} onChange={(e) => setMode(e.target.value as SecretMode)}>
+                <option value="session">{t('До выхода', 'Session')}</option>
+                {state.osAvailable && <option value="os">{t('Средствами ОС', 'Operating system')}</option>}
+                <option value="vault">{t('С паролем', 'Password vault')}</option>
+              </select>
+            </label>
+            {mode === 'vault' && (
+              <small>
+                {t(
+                  'При утрате пароля ключи восстановить нельзя.',
+                  'Keys cannot be recovered if you lose the password.',
+                )}
+              </small>
+            )}
+          </>
+        )}
+        {((mode === 'vault' && (key || headers)) || existing === 'locked') && (
+          <label>
+            {t('Пароль хранилища', 'Vault password')}
+            <input
+              type="password"
+              autoComplete="off"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </label>
+        )}
+        {existing === 'locked' && (
+          <button
+            className="outline"
+            onClick={async () => {
+              if (check(await api.secrets.unlock({ id: p.id, password }))) {
+                setPassword('')
+                await refresh()
+              }
+            }}
+          >
+            {t('Разблокировать', 'Unlock')}
+          </button>
+        )}
+      </fieldset>
       <div className="row wrap">
         <button
           data-testid="connect"
@@ -423,14 +456,19 @@ function ProviderEditor({
           <PlugZap />
           {busy ? t('Подключение…', 'Connecting…') : t('Проверить соединение', 'Test connection')}
         </button>
-        {!onboarding && (
+        {connecting && (
+          <button className="outline" data-testid="cancel-connect" onClick={() => api.providers.cancel(p.id)}>
+            {t('Отменить', 'Cancel')}
+          </button>
+        )}
+        {!onboarding && !connecting && (
           <button className="outline" disabled={busy} onClick={() => submit()}>
             {t('Сохранить', 'Save')}
           </button>
         )}
       </div>
       <Feedback error={error} />
-      {saved && !error && (
+      {saved && !busy && !error && (
         <div className="row success" role="status">
           <Check />
           {connected.has(p.id)
@@ -442,6 +480,7 @@ function ProviderEditor({
         <summary>{t('Ввести ID модели вручную', 'Enter a model ID manually')}</summary>
         <div className="row">
           <input
+            disabled={busy}
             value={manual}
             aria-label={t('ID модели', 'Model ID')}
             onChange={(e) => setManual(e.target.value)}
@@ -475,6 +514,7 @@ function ProviderEditor({
           </label>
           <button
             className="primary"
+            disabled={busy}
             data-testid="finish"
             onClick={async () => {
               await settings({ onboarded: true })
@@ -486,14 +526,19 @@ function ProviderEditor({
           </button>
         </>
       )}
-      {!onboarding && state.providers.some((x) => x.id === p.id) && (
+      {!busy && !onboarding && state.providers.some((x) => x.id === p.id) && (
         <div className="row wrap">
           {existing !== 'none' && (
             <button
               className="danger"
               onClick={() =>
                 confirm(t('Удалить ключ и заголовки?', 'Remove credentials?'), async () => {
-                  if (check(await api.secrets.remove(p.id))) await refresh()
+                  if (check(await api.secrets.remove(p.id))) {
+                    connection(p.id, false)
+                    setSaved(false)
+                    setPassword('')
+                    await refresh()
+                  }
                 })
               }
             >

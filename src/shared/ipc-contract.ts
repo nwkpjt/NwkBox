@@ -32,6 +32,7 @@ export interface Calls {
   'settings.save': [Settings, void]
   'providers.save': [{ provider: Provider; secret?: SecretInput }, void]
   'providers.remove': [string, void]
+  'providers.cancel': [string, void]
   'providers.connect': [string, Model[]]
   'secrets.unlock': [{ id: string; password: string }, void]
   'secrets.remove': [string, void]
