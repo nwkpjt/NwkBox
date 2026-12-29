@@ -23,6 +23,7 @@ export type Snapshot = State & {
   secrets: Record<string, SecretMode | 'locked' | 'none'>
   version: string
 }
+export type TimelineMessage = Message & { unsaved?: boolean }
 export type Update = { requestId: string; message: Message }
 export type SecretInput = { mode: SecretMode; credentials: Credentials; password?: string }
 export type Transfer = { id: string; title: string; count: number }
@@ -46,11 +47,12 @@ export interface Calls {
   'presets.save': [Preset, void]
   'presets.remove': [string, void]
   'messages.list': [string, Message[]]
-  'messages.timeline': [string, Message[]]
+  'messages.timeline': [string, TimelineMessage[]]
   'messages.files': [{ chatId: string; messageId: string; fileId?: string }, Attachment[]]
   'messages.exclude': [{ chatId: string; id: string; excluded: boolean }, void]
   'generation.start': [Send, { requestId: string; messageId: string }]
   'generation.cancel': [string, void]
+  'generation.savePending': [{ chatId: string; messageId: string }, void]
   'generation.estimate': [Send, Omit<Preview, 'body'>]
   'generation.preview': [Send, Preview]
   'attachments.cancel': [void, void]

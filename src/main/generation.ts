@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { adapters, classifyError } from '../core'
 import { ProviderError } from '../core/errors'
 import type { Message, Send, Params, Credentials, Provider } from '../shared/types'
-import type { Update } from '../shared/ipc-contract'
+import type { TimelineMessage, Update } from '../shared/ipc-contract'
 import type { Store } from './db'
 import type { Secrets } from './secrets'
 
@@ -33,15 +33,33 @@ function createMessage(chatId: string, role: Message['role'], parentId?: string)
 }
 
 export class Generation {
+  private readonly pending = new Map<string, Message>()
   private running = new Map<string, { chatId: string; controller: AbortController }>()
   constructor(
     private db: Store,
-    private secrets: Secrets,
+    private secrets: Pick<Secrets, 'get'>,
     private notify: (event: Update) => void,
   ) {}
   assertIdle(chatId?: string) {
     if ([...this.running.values()].some((r) => !chatId || r.chatId === chatId))
       throw new ProviderError('busy', 'Generation')
+  }
+  timeline(chatId: string): TimelineMessage[] {
+    const messages = this.db.timeline(chatId)
+    const pending = this.pending.get(chatId)
+    if (!pending) return messages
+    return messages.map((m) => (m.id === pending.id ? { ...pending, unsaved: true } : m))
+  }
+  savePending(chatId: string, messageId: string) {
+    const message = this.pending.get(chatId)
+    if (!message || message.id !== messageId) throw new ProviderError('invalid', 'Pending message')
+    // A failed retry must leave the original answer available for another attempt.
+    this.db.putMessage(message)
+    this.pending.delete(chatId)
+  }
+  discardPending(chatId?: string) {
+    if (chatId === undefined) this.pending.clear()
+    else this.pending.delete(chatId)
   }
   cancel(id: string) {
     this.running.get(id)?.controller.abort()
@@ -95,6 +113,7 @@ export class Generation {
   }
   start(input: Send) {
     this.assertIdle(input.chatId)
+    if (this.pending.has(input.chatId)) throw new ProviderError('busy', 'Unsaved response')
     const { chat, model, user, retry, request, provider } = this.prepare(input)
     if (request.limit && request.estimate + request.output > request.limit)
       throw new ProviderError('context_length', `${request.estimate} + ${request.output} > ${request.limit}`)
@@ -185,8 +204,7 @@ export class Generation {
         }
         this.db.putMessage(message)
       } catch {
-        message.status = 'failed'
-        message.error = { kind: 'storage', detail: 'SQLite' }
+        this.pending.set(message.chatId, message)
       }
       this.notify(update)
     }

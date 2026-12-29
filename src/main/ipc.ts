@@ -174,6 +174,7 @@ export function register(win: BrowserWindow, entry: string, db: Store, secrets: 
     'chats.remove': (id) => {
       gen.assertIdle(id)
       db.removeChat(id)
+      gen.discardPending(id)
     },
     'chats.search': (input) => db.search(input),
     'folders.save': (input) => db.saveFolder(input),
@@ -181,7 +182,7 @@ export function register(win: BrowserWindow, entry: string, db: Store, secrets: 
     'presets.save': (input) => db.savePreset(input),
     'presets.remove': (id) => db.removePreset(id),
     'messages.list': (id) => db.messages(id),
-    'messages.timeline': (id) => db.timeline(id),
+    'messages.timeline': (id) => gen.timeline(id),
     'messages.files': ({ chatId, messageId, fileId }) => db.messageFiles(chatId, messageId, fileId),
     'messages.exclude': ({ chatId, id, excluded }) => {
       if (!db.setExcluded(chatId, id, excluded)) throw new ProviderError('busy', 'Generation')
@@ -196,6 +197,7 @@ export function register(win: BrowserWindow, entry: string, db: Store, secrets: 
       return gen.start(input)
     },
     'generation.cancel': (id) => gen.cancel(id),
+    'generation.savePending': ({ chatId, messageId }) => gen.savePending(chatId, messageId),
     'attachments.cancel': cancelExtraction,
     'attachments.extract': extract,
     'data.export': ({ format, ids }) => {
@@ -229,6 +231,7 @@ export function register(win: BrowserWindow, entry: string, db: Store, secrets: 
       )
         return false
       db.restore(path)
+      gen.discardPending()
       secrets.reset()
       return true
     },
@@ -236,12 +239,14 @@ export function register(win: BrowserWindow, entry: string, db: Store, secrets: 
       idle()
       if (!confirm('Удалить все чаты и вложения?', 'Remove all chats and attachments?')) return false
       db.clearHistory()
+      gen.discardPending()
       return true
     },
     'data.reset': () => {
       idle()
       if (!confirm('Удалить все данные профиля и ключи?', 'Remove all profile data and keys?')) return false
       db.reset()
+      gen.discardPending()
       secrets.reset()
       return true
     },

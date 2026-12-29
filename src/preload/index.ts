@@ -27,6 +27,7 @@ const bridge: Bridge = {
   generation: {
     start: method('generation.start'),
     cancel: method('generation.cancel'),
+    savePending: method('generation.savePending'),
     preview: method('generation.preview'),
     estimate: method('generation.estimate'),
     onEvent(callback: (update: Update) => void) {
