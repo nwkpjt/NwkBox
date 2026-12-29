@@ -11,7 +11,7 @@ import {
   Star,
   X,
 } from 'lucide-react'
-import type { Update } from '../shared/ipc-contract'
+import type { TimelineMessage, Update } from '../shared/ipc-contract'
 import type { Model, Message, Preview, Problem, Attachment, Send, Params } from '../shared/types'
 import { Bubble, FileChip } from './Transcript'
 import { Brand, Dialog, Icon, Feedback, useT } from './ui'
@@ -318,7 +318,7 @@ export function Conversation({
   const preset = state.presets.find((p) => p.id === chat.presetId)
   const [panel, open] = useState<'params' | 'model' | 'template'>()
   const [loading, setLoading] = useState(!!chat.leaf)
-  const [messages, setMessages] = useState<Message[]>([])
+  const [messages, setMessages] = useState<TimelineMessage[]>([])
   const [request, setRequest] = useState<string>()
   const [submitting, submit] = useState(false)
   const [error, fail] = useState<Problem>()
@@ -342,7 +342,17 @@ export function Conversation({
   const follow = useRef(true)
   const active = update?.requestId ?? request
   const streaming = useMemo(() => messages.some((m) => m.status === 'streaming'), [messages])
-  const busy = submitting || !!active || streaming
+  const pending = useMemo(() => messages.find((m) => m.unsaved), [messages])
+  const busy = submitting || !!active || streaming || !!pending
+  async function retrySave() {
+    if (!pending || submitting) return
+    submit(true)
+    fail(undefined)
+    const result = await api.generation.savePending({ chatId: chat.id, messageId: pending.id })
+    if (result.ok) await reload()
+    else fail(result.error)
+    submit(false)
+  }
   const draft = editing?.text ?? chat.draft
   const change = (text: string) => (editing ? edit({ ...editing, text }) : saveChat({ draft: text }))
   const files = editing?.attachments ?? attachments
@@ -618,6 +628,19 @@ export function Conversation({
         </div>
       )}
       <section className="compose-wrap">
+        {pending && (
+          <div role="alert" className="error row spread wrap">
+            <span>
+              {t(
+                'Ответ не записан на диск. Сохраните или скопируйте его до выхода.',
+                'Answer not saved to disk. Save or copy it before closing the app.',
+              )}
+            </span>
+            <button className="outline" data-testid="retry-save" disabled={submitting} onClick={retrySave}>
+              {t('Сохранить ещё раз', 'Retry save')}
+            </button>
+          </div>
+        )}
         <Feedback error={error} />
         {emptyDocument && (
           <p role="alert" className="danger">

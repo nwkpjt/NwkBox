@@ -1,4 +1,5 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
+import { DatabaseSync } from 'node:sqlite'
 import { createServer } from 'node:http'
 import { mkdtempSync, rmSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -560,5 +561,41 @@ test('document drafts, edits and focus survive navigation and validation', async
   await id('user').getByRole('button', { name: 'Previous version' }).click()
   await id('user').locator('.file').click()
   await expect(doc).toHaveValue('edited document')
+  expect(pageErrors).toEqual([])
+})
+
+test('an interrupted SQLite commit is recoverable without a second provider request', async () => {
+  await localChat()
+  const db = new DatabaseSync(join(root, 'nwkbox.sqlite'))
+  try {
+    db.exec(`CREATE TRIGGER fail_finish BEFORE UPDATE OF status ON messages
+      WHEN OLD.status='streaming' AND NEW.status='completed'
+      BEGIN SELECT RAISE(ABORT,'temporary write failure'); END`)
+    await id('composer').fill('Keep this answer')
+    await id('composer').press('Enter')
+    await expect(id('retry-save')).toBeVisible()
+    await expect(id('assistant')).toContainText('Отчёт')
+    await expect(id('send')).toBeDisabled()
+    await shot('recovery')
+    await id('retry-save').click()
+    await expect(page.getByText(/Storage error/)).toBeVisible()
+    await id('new-chat').click()
+    await expect(id('retry-save')).toHaveCount(0)
+    await page.locator('.chat-link button[title="Keep this answer"]').click()
+    await expect(id('retry-save')).toBeVisible()
+    db.exec('DROP TRIGGER fail_finish')
+    await id('retry-save').click()
+    await expect(id('retry-save')).toHaveCount(0)
+    await id('composer').fill('ready')
+    await expect(id('send')).toBeEnabled()
+    expect(requests).toHaveLength(1)
+  } finally {
+    db.close()
+  }
+  await app.close()
+  await launch()
+  await expect(id('assistant')).toContainText('Отчёт')
+  await expect(id('retry-save')).toHaveCount(0)
+  expect(requests).toHaveLength(1)
   expect(pageErrors).toEqual([])
 })
