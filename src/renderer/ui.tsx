@@ -23,24 +23,24 @@ export function Blueprint() {
     <svg aria-hidden viewBox="0 0 320 360" className="blueprint" fill="none">
       <defs>
         <pattern id="grid" width="40" height="20" patternUnits="userSpaceOnUse">
-          <path d="M0 0 40 20M0 20 40 0" stroke="#82d4c9" strokeWidth=".5" opacity=".22" />
+          <path d="M0 0 40 20M0 20 40 0" stroke="#ff994f" strokeWidth=".5" opacity=".22" />
         </pattern>
       </defs>
       <rect width="320" height="360" fill="url(#grid)" />
-      <path d="M40 40V320M160 0V360M280 40V320" stroke="#64cec2" strokeDasharray="3 6" />
+      <path d="M40 40V320M160 0V360M280 40V320" stroke="#ea8041" strokeDasharray="3 6" />
       {[2, 1, 0].map((i) => (
-        <g transform={'translate(0 ' + i * 60 + ')'} key={i} stroke="#9de8d9" strokeLinejoin="round">
-          <path d="M40 100 160 40 280 100 280 124 160 184 40 124Z" fill="#103a3f" />
-          <path d="M160 160 280 100 280 124 160 184Z" fill="#22726f" />
-          <path d="M40 100 160 40 280 100 160 160Z" fill={['#9de8d9', '#2b877f', '#236a6a'][i]} />
+        <g transform={'translate(0 ' + i * 60 + ')'} key={i} stroke="#ff994f" strokeLinejoin="round">
+          <path d="M40 100 160 40 280 100 280 124 160 184 40 124Z" fill="#1e1e21" />
+          <path d="M160 160 280 100 280 124 160 184Z" fill="#733717" />
+          <path d="M40 100 160 40 280 100 160 160Z" fill={['#ff994f', '#be5c22', '#854523'][i]} />
           <path d="M55 119 88 135" strokeWidth="2" />
-          <circle cx="105" cy="143" r="2" fill="#9de8d9" />
+          <circle cx="105" cy="143" r="2" fill="#ff994f" />
         </g>
       ))}
       <path
         d="M104 100 160 72 216 100 160 128Z M124 100 160 82 196 100 160 118Z"
         fillRule="evenodd"
-        fill="#103a3f"
+        fill="#1e1e21"
       />
     </svg>
   )

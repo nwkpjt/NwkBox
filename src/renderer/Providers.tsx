@@ -30,7 +30,7 @@ export function Appearance() {
         >
           <option value="system">{t('Как в системе', 'System')}</option>
           <option value="light">{t('Светлое', 'Light')}</option>
-          <option value="dark">{t('Тёмное', 'Dark')}</option>
+          <option value="dark">{t('Графит', 'Graphite')}</option>
         </select>
       </label>
     </>

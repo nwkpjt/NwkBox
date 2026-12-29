@@ -49,7 +49,7 @@ export class Store {
   private defaults() {
     this.saveSettings({
       lang: 'ru',
-      theme: 'system',
+      theme: 'dark',
       onboarded: false,
       send: 'enter',
       relativeTime: true,
