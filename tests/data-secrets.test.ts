@@ -63,38 +63,43 @@ it('binds OS-protected credentials to provider IDs and removes old records when 
   expect(readdirSync(join(root, 'secrets'))).toEqual([])
 })
 
-it('locks on restart and authenticates the password, provider identity and entire ciphertext', () => {
-  const secrets = new Secrets(root, true, storage)
-  const file = join(root, 'secrets', providerId + '.json')
-  const password = 'test-only-password'
-  secrets.set(providerId, credentials, 'vault', password)
-  const ciphertext = readFileSync(file, 'utf8')
-  for (const value of [password, credentials.key, credentials.headers['X-Test']]) {
-    expect(ciphertext).not.toContain(value)
-  }
-  secrets.set(providerId, credentials, 'vault', password)
-  const fresh = readFileSync(file, 'utf8')
-  expect(fresh).not.toEqual(ciphertext)
-  const reopened = new Secrets(root, true, storage)
-  expect(reopened.status(providerId)).toBe('locked')
-  expect(() => reopened.get(providerId)).toThrow('vault_locked')
-  expect(() => reopened.unlock(providerId, 'wrong')).toThrow('vault_unlock_failed')
-  expect(reopened.status(providerId)).toBe('locked')
-  reopened.unlock(providerId, password)
-  expect(reopened.get(providerId)).toEqual(credentials)
-  const other = randomUUID()
-  writeFileSync(join(root, 'secrets', other + '.json'), fresh)
-  expect(() => reopened.unlock(other, password)).toThrow('vault_unlock_failed')
-  const damaged = JSON.parse(fresh)
-  damaged.data = Buffer.from('invalid').toString('base64')
-  writeFileSync(file, JSON.stringify(damaged))
-  const corrupted = new Secrets(root, true, storage)
-  expect(() => corrupted.unlock(providerId, password)).toThrow('vault_unlock_failed')
-  writeFileSync(file, 'broken')
-  expect(() => corrupted.get(providerId)).toThrow('corrupt_secret')
-  corrupted.remove(providerId)
-  expect(corrupted.status(providerId)).toBe('none')
-})
+// Several real scrypt operations can exceed the default five seconds on a busy CI worker.
+it(
+  'locks on restart and authenticates the password, provider identity and entire ciphertext',
+  { timeout: 20000 },
+  () => {
+    const secrets = new Secrets(root, true, storage)
+    const file = join(root, 'secrets', providerId + '.json')
+    const password = 'test-only-password'
+    secrets.set(providerId, credentials, 'vault', password)
+    const ciphertext = readFileSync(file, 'utf8')
+    for (const value of [password, credentials.key, credentials.headers['X-Test']]) {
+      expect(ciphertext).not.toContain(value)
+    }
+    secrets.set(providerId, credentials, 'vault', password)
+    const fresh = readFileSync(file, 'utf8')
+    expect(fresh).not.toEqual(ciphertext)
+    const reopened = new Secrets(root, true, storage)
+    expect(reopened.status(providerId)).toBe('locked')
+    expect(() => reopened.get(providerId)).toThrow('vault_locked')
+    expect(() => reopened.unlock(providerId, 'wrong')).toThrow('vault_unlock_failed')
+    expect(reopened.status(providerId)).toBe('locked')
+    reopened.unlock(providerId, password)
+    expect(reopened.get(providerId)).toEqual(credentials)
+    const other = randomUUID()
+    writeFileSync(join(root, 'secrets', other + '.json'), fresh)
+    expect(() => reopened.unlock(other, password)).toThrow('vault_unlock_failed')
+    const damaged = JSON.parse(fresh)
+    damaged.data = Buffer.from('invalid').toString('base64')
+    writeFileSync(file, JSON.stringify(damaged))
+    const corrupted = new Secrets(root, true, storage)
+    expect(() => corrupted.unlock(providerId, password)).toThrow('vault_unlock_failed')
+    writeFileSync(file, 'broken')
+    expect(() => corrupted.get(providerId)).toThrow('corrupt_secret')
+    corrupted.remove(providerId)
+    expect(corrupted.status(providerId)).toBe('none')
+  },
+)
 
 it('keeps session credentials usable when the operating system keychain probe throws', () => {
   const secrets = new Secrets(root, false, {

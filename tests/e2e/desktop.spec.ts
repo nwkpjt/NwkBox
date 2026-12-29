@@ -8,9 +8,11 @@ import type { AddressInfo } from 'node:net'
 
 import { docxFile, pdfFile } from '../fixtures/documents'
 
+const pageErrors: string[] = []
 const requests: Record<string, unknown>[] = []
 const server = createServer(async (req, res) => {
-  if (req.url === '/v1/models') {
+  if (req.url === '/slow/models') return
+  if (req.url === '/v1/models' || req.url === '/second/models') {
     res.setHeader('content-type', 'application/json')
     res.end(
       JSON.stringify({
@@ -27,7 +29,7 @@ const server = createServer(async (req, res) => {
     )
     return
   }
-  if (req.url !== '/v1/chat/completions') {
+  if (!['/v1/chat/completions', '/second/chat/completions'].includes(req.url!)) {
     res.writeHead(404)
     res.end()
     return
@@ -35,8 +37,9 @@ const server = createServer(async (req, res) => {
   const chunks = []
   for await (const chunk of req) chunks.push(chunk)
   const body = JSON.parse(Buffer.concat(chunks).toString())
-  requests.push(body)
+  requests.push({ ...body, route: req.url })
   const prompt = body.messages.at(-1).content
+  if (prompt === 'await-first-token') return
   if (prompt === 'timeout' && requests.filter((r) => JSON.stringify(r).includes('timeout')).length === 1)
     return
   if (prompt === 'error') {
@@ -67,12 +70,18 @@ let root: string
 const id = (key: string) => page.getByTestId(key)
 async function launch() {
   const executablePath = process.env.NWKBOX_EXECUTABLE
+  const headless = process.platform === 'linux' && process.env.NWKBOX_HEADLESS === '1'
   app = await electron.launch({
     executablePath,
-    args: [...(executablePath ? [] : ['.']), '--user-data-dir=' + root, '--password-store=basic'],
+    args: [
+      ...(executablePath ? [] : ['.']),
+      ...(headless ? ['--ozone-platform=headless', '--disable-gpu'] : []),
+      '--user-data-dir=' + root,
+      '--password-store=basic',
+    ],
   })
   page = await app.firstWindow()
-  page.on('pageerror', (e) => console.error(e.name, e.message))
+  page.on('pageerror', (e) => pageErrors.push(e.name))
   await page.waitForLoadState('domcontentloaded')
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1366, 768))
 }
@@ -85,12 +94,18 @@ async function shot(name: string) {
 test.beforeAll(async () => {
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
-  root = mkdtempSync(join(tmpdir(), 'nwkbox-test-'))
 })
-test.afterAll(async () => {
-  if (app) await app.close()
+test.afterAll(() => {
   server.closeAllConnections()
   server.close()
+})
+test.beforeEach(() => {
+  requests.length = 0
+  pageErrors.length = 0
+  root = mkdtempSync(join(tmpdir(), 'nwkbox-test-'))
+})
+test.afterEach(async () => {
+  if (app) await app.close()
   rmSync(root, { recursive: true, force: true, maxRetries: 5 })
 })
 test('desktop onboarding, streaming, persisted branches, IPC, files and recovery', async () => {
@@ -131,7 +146,14 @@ test('desktop onboarding, streaming, persisted branches, IPC, files and recovery
   await expect(id('search')).toBeFocused()
   await id('search').fill('определим')
   await expect(page.locator('aside')).toContainText('определим')
-  await id('search').fill('')
+  await page.keyboard.press('ArrowDown')
+  await expect(page.locator('.hit').first()).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(id('search')).toBeFocused()
+  await expect(id('search')).toHaveValue('')
+  await id('search').fill('nomatchesxyz')
+  await expect(page.locator('aside')).toContainText('Ничего не найдено')
+  await page.keyboard.press('Escape')
   await id('composer').fill('cancel')
   await id('send').click()
   await expect(id('assistant').last()).toContainText('Сначала')
@@ -174,12 +196,17 @@ test('desktop onboarding, streaming, persisted branches, IPC, files and recovery
       attachments: [doc.value, file.value],
       editId: history.value[0].id,
     }
+    const summary = await api.generation.preview(input)
+    if (!summary.ok) throw Error(summary.error.kind)
+    const previewBody = JSON.stringify(summary.value.body)
     const denied = await api.generation.start(input)
     const started = await api.generation.start({ ...input, confirmVision: true })
     await api.settings.save({ ...settings, lang: 'en', theme: 'dark' })
-    return { denied, started, statuses, invalid }
+    return { denied, started, statuses, invalid, previewBody }
   })
   expect(result.invalid.ok).toBe(false)
+  expect(result.previewBody).toContain('[image]')
+  expect(result.previewBody).not.toContain('data:image/png')
   expect(result.statuses).toEqual(['completed', 'completed', 'completed', 'cancelled', 'completed', 'failed'])
   expect(result.denied).toMatchObject({ ok: false, error: { kind: 'vision_confirmation' } })
   expect(result.started.ok).toBe(true)
@@ -205,6 +232,11 @@ test('desktop onboarding, streaming, persisted branches, IPC, files and recovery
   await id('params').click()
   await shot('parameters')
   await page.keyboard.press('Escape')
+  await expect(id('params')).toBeFocused()
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(690, 510))
+  await expect(id('settings')).toBeHidden()
+  await shot('compact-chat')
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1366, 768))
   await id('settings').click()
   await id('tab-models').click()
   await shot('models')
@@ -253,6 +285,25 @@ test('desktop onboarding, streaming, persisted branches, IPC, files and recovery
   await expect(page.locator('.katex').first()).toBeVisible()
   await expect(id('assistant').last()).toContainText('Отчёт')
   await shot('retry')
+  // A branch edit must not replace the unsent draft.
+  await id('composer').fill('keep this draft')
+  await id('user').first().getByRole('button', { name: 'Edit', exact: true }).click()
+  await id('composer').fill('updated branch')
+  await id('send').click()
+  await expect(id('user').last()).toContainText('updated branch')
+  await expect(id('assistant').last()).toContainText('Отчёт')
+  await expect(id('composer')).toHaveValue('keep this draft')
+  await page.keyboard.press('Control+k')
+  await id('search').fill('timeout')
+  // The title matches too. Pick the message result to navigate to the other branch.
+  await expect(page.locator('.hit')).toHaveCount(2)
+  await page.locator('.hit:has(small)').focus()
+  await page.keyboard.press('Enter')
+  await expect(id('user').last()).toContainText('timeout')
+  await page.keyboard.press('Escape')
+  await id('user').first().getByRole('button', { name: 'Next version' }).click()
+  await expect(id('user').last()).toContainText('updated branch')
+  await expect(id('composer')).toHaveValue('keep this draft')
   const limit = await page.evaluate(async () => {
     const api = window.nwk
     const s = await api.app.state()
@@ -304,4 +355,79 @@ test('desktop onboarding, streaming, persisted branches, IPC, files and recovery
     return state.ok ? state.value.chats.map((chat) => chat.draft) : []
   })
   expect(drafts).toEqual(expect.arrayContaining(['first draft', 'second draft']))
+  expect(pageErrors).toEqual([])
+})
+
+test('provider cancellation, keyboard model switching and stopping a pending response', async () => {
+  await launch()
+  await id('lang').selectOption('en')
+  await id('continue').click()
+  await id('provider').selectOption('new')
+  await id('provider-name').fill('Local one')
+  const base = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
+  await id('base-url').fill(base + '/slow')
+  await id('connect').click()
+  await id('cancel-connect').click()
+  await expect(page.getByRole('alert')).toContainText('Request cancelled')
+  await expect(id('provider')).toBeEnabled()
+  await expect(id('provider').locator('option:checked')).toHaveText('Local one')
+  await id('base-url').fill(base + '/v1')
+  await id('connect').click()
+  await id('finish').click()
+  await id('composer').fill('await-first-token')
+  await id('send').click()
+  await expect.poll(() => requests.at(-1)?.route).toBe('/v1/chat/completions')
+  await expect(id('user')).toContainText('await-first-token')
+  await id('new-chat').click()
+  await expect(id('user')).toHaveCount(0)
+  await page.locator('.chat-link button[title="await-first-token"]').click()
+  await id('stop').click()
+  await expect(id('assistant')).toContainText('Stopped')
+  await id('composer').fill('test message')
+  await page.keyboard.press('Control+,')
+  await id('provider').selectOption('new')
+  await id('provider-name').fill('Local two')
+  await id('base-url').fill(base + '/second')
+  await id('connect').click()
+  await expect(page.getByRole('dialog')).toContainText('Connected. Models')
+  await expect(id('provider').locator('option:checked')).toHaveText('Local two')
+  await page.keyboard.press('Escape')
+  await expect(id('composer')).toBeFocused()
+  await page.keyboard.press('Control+m')
+  await expect(id('model-search')).toBeFocused()
+  await id('model-search').fill('missingxyz')
+  await expect(page.getByRole('status').filter({ hasText: 'No matches' })).toBeVisible()
+  await id('model-search').fill('local two')
+  await expect(page.locator('.choices button')).toHaveCount(2)
+  await expect(page.locator('.choices button').first()).toContainText('Vision')
+  await shot('picker')
+  await page.keyboard.press('ArrowDown')
+  await expect(page.locator('.choices button').first()).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(id('model')).toContainText('Local two')
+  await expect(id('composer')).toHaveValue('test message')
+  await id('params').click()
+  await id('effort').selectOption('high')
+  await id('apply-params').click()
+  await page.keyboard.press('Escape')
+  await id('attach').setInputFiles({
+    name: 'context.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('attachment text'),
+  })
+  await expect(page.locator('.composer .file')).toContainText('context.txt')
+  await id('send').click()
+  await expect(id('assistant').last()).toContainText('Отчёт')
+  expect(requests.at(-1)).toMatchObject({
+    model: 'Atlas',
+    reasoning_effort: 'high',
+    route: '/second/chat/completions',
+  })
+  expect(JSON.stringify(requests.at(-1)?.messages)).toContain('attachment text')
+  await app.close()
+  await launch()
+  await expect(id('model')).toContainText('Local two')
+  await id('params').click()
+  await expect(id('effort')).toHaveValue('high')
+  expect(pageErrors).toEqual([])
 })
