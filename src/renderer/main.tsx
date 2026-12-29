@@ -10,7 +10,7 @@ import { Locale, Brand, Dialog, Feedback, Icon, type Translate } from './ui'
 import { Welcome } from './Providers'
 import { Preferences } from './Settings'
 import { Sidebar } from './Sidebar'
-import { Conversation } from './Conversation'
+import { Conversation, type ComposerDraft } from './Conversation'
 
 const compact = window.matchMedia('(width < 760px)')
 
@@ -22,6 +22,7 @@ function App() {
   const [ask, prompt] = useState<{ label: string; action: () => void }>()
   const [connected, connect] = useState(new Set<string>())
   const [collapsed, collapse] = useState(compact.matches)
+  const [drafts, setDrafts] = useState<Record<string, ComposerDraft>>({})
   const [requests, setRequests] = useState<Record<string, Update>>({})
   const [target, jump] = useState<{ id: string; messageId: string }>()
   const t: Translate = (ru, en) => (state?.settings.lang === 'en' ? en : ru)
@@ -43,7 +44,11 @@ function App() {
   }, [])
   async function refresh() {
     const result = await api.app.state()
-    if (check(result)) update(result.value)
+    if (check(result)) {
+      update(result.value)
+      const ids = new Set(result.value.chats.map((chat) => chat.id))
+      setDrafts((old) => Object.fromEntries(Object.entries(old).filter(([id]) => ids.has(id))))
+    }
   }
   useEffect(() => {
     refresh()
@@ -207,6 +212,17 @@ function App() {
                 <Conversation
                   key={chat.id}
                   update={requests[chat.id]}
+                  composer={drafts[chat.id]}
+                  patchComposer={(apply) => {
+                    if (!latest.current?.chats.some((c) => c.id === chat.id)) return
+                    setDrafts((old) => {
+                      const next = { ...old }
+                      const draft = apply(old[chat.id] ?? {})
+                      if (draft.editing || draft.attachments?.length) next[chat.id] = draft
+                      else delete next[chat.id]
+                      return next
+                    })
+                  }}
                   target={target?.id === chat.id ? target : undefined}
                 />
               ) : (

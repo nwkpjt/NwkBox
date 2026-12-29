@@ -1089,3 +1089,42 @@ dialog.drawer {
     padding-block: 4px;
   }
 }
+
+.file small {
+  white-space: nowrap;
+  font-size: 11px;
+}
+.preview-image {
+  object-fit: contain;
+  max-height: 60vh;
+  max-width: 100%;
+  margin-inline: auto;
+}
+.budget {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px;
+  display: grid;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.budget .row {
+  flex-wrap: wrap;
+}
+.budget meter {
+  width: 100%;
+  height: 14px;
+}
+.budget meter::-webkit-meter-bar {
+  background: var(--sunken);
+  border: 0;
+}
+.budget meter::-webkit-meter-optimum-value {
+  background: var(--accent);
+}
+.budget.exceeded {
+  --accent: var(--warn);
+  background: var(--error);
+  color: var(--warn);
+}

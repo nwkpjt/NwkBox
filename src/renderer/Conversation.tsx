@@ -160,23 +160,61 @@ function Template({ text, apply, close }: { text: string; apply: (s: string) => 
   )
 }
 
+type Estimate = Omit<Preview, 'body'> & { body?: unknown }
+
+function ContextBudget({ preview }: { preview: Estimate }) {
+  const t = useT()
+  const total = preview.estimate + preview.output
+  const remaining = preview.limit === undefined ? undefined : preview.limit - total
+  const over = remaining !== undefined && remaining < 0
+  const format = (n: number) => n.toLocaleString(t('ru-RU', 'en-US'))
+  const title = t('Контекст запроса', 'Request context')
+  return (
+    <section className={over ? 'budget exceeded' : 'budget'} data-testid="budget">
+      <div className="row spread">
+        <strong>{title}</strong>
+        <b>
+          ≈ {format(total)}
+          {preview.limit ? ' / ' + format(preview.limit) : ''}
+        </b>
+      </div>
+      {preview.limit && (
+        <meter aria-label={title} value={Math.min(preview.limit, total)} max={preview.limit} />
+      )}
+      <small>
+        {remaining === undefined
+          ? t('Лимит модели неизвестен', 'Model limit unknown')
+          : (over ? t('Превышение на ', 'Over by ') : t('Осталось ', 'Remaining ')) +
+            format(Math.abs(remaining)) +
+            t(' ток.', ' tokens')}
+        {' · '}
+        {preview.output
+          ? t('С учётом ответа', 'Includes output budget')
+          : t('Без учёта ответа', 'Input only')}
+      </small>
+    </section>
+  )
+}
 function RequestDrawer({
   preview,
   problem,
   close,
 }: {
-  preview?: Preview
+  preview?: Estimate
   problem?: Problem
   close: () => void
 }) {
   const { chat, model, setup, saveChat } = useWorkspace()
   const t = useT()
+  const [valid, setValid] = useState(true)
   const [params, change] = useState<Params>(chat!.params)
   const [version, reset] = useState(0)
   const [showJson, setShowJson] = useState(false)
   return (
     <Dialog title={t('Параметры чата', 'Chat parameters')} close={close} style="drawer">
       <div className="flow">
+        {preview && <ContextBudget preview={preview} />}
+        <Feedback error={problem} />
         <button
           className="outline"
           onClick={() => {
@@ -192,9 +230,14 @@ function RequestDrawer({
             'Empty fields inherit preset and model settings.',
           )}
         </small>
-        <Parameters key={version} params={params} change={change} model={model} />
+        <Parameters key={version} params={params} onValidityChange={setValid} change={change} model={model} />
         <div className="row">
-          <button data-testid="apply-params" className="primary" onClick={() => saveChat({ params })}>
+          <button
+            data-testid="apply-params"
+            disabled={!valid}
+            className="primary"
+            onClick={() => saveChat({ params })}
+          >
             {t('Применить', 'Apply')}
           </button>
           <button
@@ -207,7 +250,7 @@ function RequestDrawer({
             {t('Сбросить', 'Reset')}
           </button>
         </div>
-        <Feedback error={problem} />
+
         {preview && (
           <>
             <h3>{t('Текущий запрос', 'Current request')}</h3>
@@ -239,6 +282,7 @@ function RequestDrawer({
               <summary>{t('Предпросмотр JSON', 'Preview JSON')}</summary>
               <pre className="plain">
                 {showJson &&
+                  preview.body !== undefined &&
                   JSON.stringify(
                     preview.body,
                     (_, v) => (typeof v === 'string' && v.startsWith('data:image/') ? '[image]' : v),
@@ -253,7 +297,19 @@ function RequestDrawer({
   )
 }
 
-export function Conversation({ update, target }: { update?: Update; target?: { messageId: string } }) {
+const emptyFiles: Attachment[] = []
+export type ComposerDraft = { attachments?: Attachment[]; editing?: Message }
+export function Conversation({
+  update,
+  target,
+  composer,
+  patchComposer,
+}: {
+  update?: Update
+  target?: { messageId: string }
+  composer?: ComposerDraft
+  patchComposer: (apply: (old: ComposerDraft) => ComposerDraft) => void
+}) {
   const t = useT()
   const workspace = useWorkspace()
   const { model, state, check, refresh, saveChat, connected, setup, confirm } = workspace
@@ -266,30 +322,55 @@ export function Conversation({ update, target }: { update?: Update; target?: { m
   const [request, setRequest] = useState<string>()
   const [submitting, submit] = useState(false)
   const [error, fail] = useState<Problem>()
-  const [preview, view] = useState<Preview>()
+  const [preview, view] = useState<Estimate>()
   const [issue, report] = useState<Problem>()
-  const [attachments, attach] = useState<Attachment[]>([])
-  const [editing, edit] = useState<Message>()
+  const { attachments = emptyFiles, editing } = composer ?? {}
+  const edit = (value?: Message) => patchComposer((old) => ({ ...old, editing: value }))
+  const attach = (value: Attachment[]) => patchComposer((old) => ({ ...old, attachments: value }))
   const [extracting, extract] = useState(false)
   const extraction = useRef(0)
+  useEffect(
+    () => () => {
+      extraction.current++
+    },
+    [],
+  )
   const input = useRef<HTMLTextAreaElement>(null)
   const file = useRef<HTMLInputElement>(null)
   const timeline = useRef<VirtuosoHandle>(null)
   const latest = useRef(0)
   const follow = useRef(true)
   const active = update?.requestId ?? request
-  const busy = submitting || !!active || messages.some((m) => m.status === 'streaming')
+  const streaming = useMemo(() => messages.some((m) => m.status === 'streaming'), [messages])
+  const busy = submitting || !!active || streaming
   const draft = editing?.text ?? chat.draft
   const change = (text: string) => (editing ? edit({ ...editing, text }) : saveChat({ draft: text }))
   const files = editing?.attachments ?? attachments
   function setFiles(next: Attachment[]) {
-    if (editing) edit((current) => current && { ...current, attachments: next })
+    if (editing)
+      patchComposer((old) =>
+        old.editing?.id === editing.id ? { ...old, editing: { ...old.editing, attachments: next } } : old,
+      )
     else attach(next)
+  }
+  const emptyDocument = files.find((f) => !f.dataUrl && !f.text?.trim())
+  async function beginEdit(message: Message) {
+    fail(undefined)
+    if (message.attachments.length) {
+      submit(true)
+      const result = await api.messages.files({ chatId: chat.id, messageId: message.id })
+      submit(false)
+      if (!result.ok) return fail(result.error)
+      if (result.value.length !== message.attachments.length)
+        return fail({ kind: 'attachment_invalid', detail: '' })
+      edit({ ...message, attachments: result.value })
+    } else edit(message)
+    input.current?.focus()
   }
   const payload: Send = { chatId: chat.id, text: draft, attachments: files, editId: editing?.id }
   async function reload() {
     const seq = ++latest.current
-    const result = await api.messages.list(chat.id)
+    const result = await api.messages.timeline(chat.id)
     if (seq !== latest.current) return
     setLoading(false)
     if (check(result)) {
@@ -318,7 +399,14 @@ export function Conversation({ update, target }: { update?: Update; target?: { m
         view(undefined)
         return
       }
-      const result = await api.generation.preview(payload)
+      const input = {
+        ...payload,
+        attachments: files.map((f) =>
+          f.dataUrl ? { id: f.id, name: f.name, size: f.size, mime: f.mime } : f,
+        ),
+      }
+      const result =
+        panel === 'params' ? await api.generation.preview(input) : await api.generation.estimate(input)
       if (live) {
         view(result.ok ? result.value : undefined)
         report(result.ok ? undefined : result.error)
@@ -328,19 +416,27 @@ export function Conversation({ update, target }: { update?: Update; target?: { m
       live = false
       clearTimeout(timer)
     }
-  }, [chat, model, preset, messages, files, editing])
+  }, [chat, model, preset, messages, files, editing, panel])
+  const { byId, siblings } = useMemo(() => {
+    const byId = new Map<string, Message>()
+    const siblings = new Map<string | undefined, Message[]>()
+    for (const m of messages) {
+      byId.set(m.id, m)
+      const group = siblings.get(m.parentId)
+      if (group) group.push(m)
+      else siblings.set(m.parentId, [m])
+    }
+    return { byId, siblings }
+  }, [messages])
   const chain = useMemo(() => {
-    const map = new Map(messages.map((m) => [m.id, m]))
-    if (update) map.set(update.message.id, update.message)
     const result: Message[] = []
-    let node = chat.leaf ? map.get(chat.leaf) : undefined
-    while (node) {
+    let node = chat.leaf ? byId.get(chat.leaf) : undefined
+    while (node && result.length < byId.size) {
       result.push(node)
-      map.delete(node.id)
-      node = node.parentId ? map.get(node.parentId) : undefined
+      node = node.parentId ? byId.get(node.parentId) : undefined
     }
     return result.reverse()
-  }, [chat.leaf, messages, update])
+  }, [chat.leaf, byId])
   function branch(m: Message) {
     let leaf = m
     const descendants = new Map(messages.map((x) => [x.parentId, x]))
@@ -363,15 +459,15 @@ export function Conversation({ update, target }: { update?: Update; target?: { m
     }
   }, [target, messages, chat.leaf, busy])
   async function send(data: Send = payload) {
-    if (busy || extracting) return
+    if (busy || extracting || (!data.retryId && emptyDocument)) return
     submit(true)
     fail(undefined)
     const result = await api.generation.start(data)
     if (result.ok) {
       setRequest(result.value.requestId)
       if (!data.retryId) {
-        if (!data.editId) attach([])
-        edit(undefined)
+        if (data.editId) edit(undefined)
+        else attach([])
       }
       follow.current = true
       await Promise.all([refresh(), reload()])
@@ -466,7 +562,7 @@ export function Conversation({ update, target }: { update?: Update; target?: { m
             onClick={() => open('params')}
             title={t('Контекст, токены', 'Context, tokens')}
           >
-            {preview ? '≈ ' + preview.estimate + ' / ' + (preview.limit ?? '?') : '—'}
+            {preview ? '≈ ' + (preview.estimate + preview.output) + ' / ' + (preview.limit ?? '?') : '—'}
           </button>
           <Icon label={t('Параметры', 'Parameters')} data-testid="params" onClick={() => open('params')}>
             <SlidersHorizontal />
@@ -493,15 +589,12 @@ export function Conversation({ update, target }: { update?: Update; target?: { m
           computeItemKey={(_, m) => m.id}
           itemContent={(_, m) => (
             <Bubble
-              m={m}
-              siblings={messages.filter((x) => x.parentId === m.parentId)}
+              m={m.id === update?.message.id ? update.message : m}
+              siblings={siblings.get(m.parentId)!}
               branch={branch}
-              busy={busy || extracting}
+              busy={busy || extracting || !!editing}
               reload={reload}
-              edit={() => {
-                edit(m)
-                input.current?.focus()
-              }}
+              edit={() => beginEdit(m)}
               retry={() => send({ chatId: chat.id, text: '', attachments: [], retryId: m.id })}
             />
           )}
@@ -526,6 +619,12 @@ export function Conversation({ update, target }: { update?: Update; target?: { m
       )}
       <section className="compose-wrap">
         <Feedback error={error} />
+        {emptyDocument && (
+          <p role="alert" className="danger">
+            {t('Добавьте текст или удалите пустое вложение', 'Add text or remove the empty file')} «
+            {emptyDocument.name}»
+          </p>
+        )}
         {over && (
           <p className="danger">
             {t(
@@ -586,7 +685,7 @@ export function Conversation({ update, target }: { update?: Update; target?: { m
             rows={2}
             ref={input}
             value={draft}
-            disabled={submitting}
+            readOnly={submitting}
             placeholder={t('Напишите сообщение…', 'Write a message…')}
             onChange={(e) => change(e.target.value)}
             onPaste={(e) => {
@@ -664,7 +763,9 @@ export function Conversation({ update, target }: { update?: Update; target?: { m
                   className="primary icon"
                   data-testid="send"
                   label={t('Отправить', 'Send')}
-                  disabled={!model || busy || extracting || (!draft.trim() && !files.length)}
+                  disabled={
+                    !model || busy || extracting || !!emptyDocument || (!draft.trim() && !files.length)
+                  }
                   onClick={() => send()}
                 >
                   <ArrowUp />

@@ -5,8 +5,18 @@ import gfm from 'remark-gfm'
 import math from 'remark-math'
 import katex from 'rehype-katex'
 import 'katex/dist/katex.min.css'
-import { ChevronLeft, ChevronRight, Eye, EyeOff, Paperclip, Pencil, RotateCw, UserRound } from 'lucide-react'
-import type { Message, Attachment } from '../shared/types'
+import {
+  ChevronLeft,
+  ChevronRight,
+  Eye,
+  EyeOff,
+  Image,
+  Paperclip,
+  Pencil,
+  RotateCw,
+  UserRound,
+} from 'lucide-react'
+import type { Message, Attachment, Problem } from '../shared/types'
 import { Brand, CopyText, Dialog, Feedback, Icon, useT } from './ui'
 import { api, useWorkspace } from './workspace'
 
@@ -106,37 +116,90 @@ const RichText = memo(function RichText({ text }: { text: string }) {
   )
 })
 
-export function FileChip({ file, change }: { file: Attachment; change?: (text: string) => void }) {
+type FileProps = {
+  file: Attachment
+  source?: { chatId: string; messageId: string }
+  change?: (text: string) => void
+}
+function FileContent({ file, source, change }: FileProps) {
+  const t = useT()
+  const [loaded, setLoaded] = useState<Attachment>()
+  const [error, fail] = useState<Problem>()
+  const [attempt, retry] = useState(0)
+  const chatId = source?.chatId
+  const messageId = source?.messageId
+  useEffect(() => {
+    if (!chatId || !messageId) return
+    let live = true
+    api.messages.files({ chatId, messageId, fileId: file.id }).then((result) => {
+      if (!live) return
+      if (!result.ok) fail(result.error)
+      else if (!result.value[0]) fail({ kind: 'attachment_invalid', detail: '' })
+      else setLoaded(result.value[0])
+    })
+    return () => {
+      live = false
+    }
+  }, [chatId, messageId, file.id, attempt])
+  const current = source ? loaded : file
+  if (error)
+    return (
+      <>
+        <Feedback error={error} />
+        <button
+          className="outline"
+          onClick={() => {
+            fail(undefined)
+            retry(attempt + 1)
+          }}
+        >
+          {t('Повторить', 'Retry')}
+        </button>
+      </>
+    )
+  if (!current) return <p role="status">{t('Читаем вложение…', 'Loading attachment…')}</p>
+  if (current.dataUrl) return <img className="preview-image" src={current.dataUrl} alt={file.name} />
+  return (
+    <>
+      <small>
+        {source
+          ? t('Сохранённый текст документа', 'Saved document text')
+          : t('Провайдер получит только этот текст.', 'Only this text is sent to the provider.')}
+      </small>
+      <textarea
+        aria-label={file.name}
+        rows={12}
+        readOnly={!change}
+        maxLength={200000}
+        value={current.text ?? ''}
+        onChange={(e) => change?.(e.target.value)}
+      />
+    </>
+  )
+}
+export function FileChip(props: FileProps) {
+  const { file } = props
   const t = useT()
   const [view, show] = useState(false)
+  const size =
+    file.size >= 1048576 ? (file.size / 1048576).toFixed(1) + ' MiB' : Math.ceil(file.size / 1024) + ' KiB'
   return (
     <>
       <button className="file" title={file.name} onClick={() => show(true)}>
-        {file.dataUrl ? <img alt="" src={file.dataUrl} /> : <Paperclip />}
-        <span>
-          {file.name} · {Math.ceil(file.size / 1024)} KB
-        </span>
+        {file.dataUrl ? (
+          <img alt="" src={file.dataUrl} />
+        ) : file.mime.startsWith('image/') ? (
+          <Image aria-hidden />
+        ) : (
+          <Paperclip aria-hidden />
+        )}
+        <span>{file.name}</span>
+        <small>{size}</small>
       </button>
       {view && (
         <Dialog title={file.name} close={() => show(false)}>
           <div className="flow">
-            {file.dataUrl ? (
-              <>
-                <p>{t('Провайдер получит изображение.', 'The provider receives this image.')}</p>
-                <img src={file.dataUrl} alt={file.name} />
-              </>
-            ) : (
-              <>
-                <p>{t('Провайдер получит только этот текст.', 'Only this text is sent to the provider.')}</p>
-                <textarea
-                  aria-label={file.name}
-                  rows={12}
-                  readOnly={!change}
-                  value={file.text}
-                  onChange={(e) => change?.(e.target.value)}
-                />
-              </>
-            )}
+            <FileContent {...props} />
             <button className="primary" onClick={() => show(false)}>
               {t('Готово', 'Done')}
             </button>
@@ -233,7 +296,7 @@ export function Bubble({
         {!!m.attachments.length && (
           <div className="row wrap">
             {m.attachments.map((f) => (
-              <FileChip key={f.id} file={f} />
+              <FileChip key={f.id} file={f} source={{ chatId: m.chatId, messageId: m.id }} />
             ))}
           </div>
         )}
