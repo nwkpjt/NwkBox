@@ -4,7 +4,13 @@
 
 В [ветке изменений](https://github.com/nwkpjt/NwkBox/tree/codex/desktop-beta-stability) исправлены восстановление профиля, сохранение черновиков, работа с провайдерами и навигация. [План и приоритеты](PLAN.md) · [Изменения](../CHANGELOG.md) · [Решения](DECISIONS.md).
 
-## Проверки
+## Текущий этап
+
+После `5ba8034` добавлены тема «Графит», выбор мышления в чате, проверка параметров, счётчик с бюджетом ответа, сохранение правок и файлов между чатами в пределах сеанса. Файлы истории открываются по требованию. При отказе финальной записи можно повторить сохранение без нового запроса.
+
+Код этого этапа собран в [3e15d59](https://github.com/nwkpjt/NwkBox/commit/3e15d591ca08f088ab8894d152a7d15e71af9862). Установка из lockfile, lint, typecheck, 92 теста Vitest, production build и четыре сценария Playwright прошли. [Сценарии проверки](QA.md) и [план следующего прохода](PLAN.md). За актуальным состоянием Windows и Linux следите в [проверках PR № 2](https://github.com/nwkpjt/NwkBox/pull/2/checks).
+
+## Предыдущие проверки
 
 В `26505b5` собраны изменения приложения, проверок и конфигурации упаковки. Установка из lockfile, ESLint, TypeScript, 72 теста Vitest, production build и два сценария Playwright в Electron прошли на Debian 13. [Отчёт](QA.md) · [CI на Ubuntu и Windows](https://github.com/nwkpjt/NwkBox/actions/runs/52582449524).
 
