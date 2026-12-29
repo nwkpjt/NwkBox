@@ -164,6 +164,7 @@ export class Store {
 
   saveChat(chat: Chat) {
     this.transaction(() => {
+      const previous = this.db.prepare('SELECT title FROM chats WHERE id=?').get(chat.id)
       this.db
         .prepare(
           `
@@ -188,6 +189,8 @@ export class Store {
           JSON.stringify(chat.params),
           chat.leaf ?? null,
         )
+      // Drafts are saved on each keystroke. Only a new or renamed chat changes the title index.
+      if (previous?.title === chat.title) return
       // Negative row IDs belong to chat titles, positive ones to messages.
       this.db
         .prepare(

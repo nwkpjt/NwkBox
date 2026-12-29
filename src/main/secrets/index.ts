@@ -76,10 +76,15 @@ export class Secrets {
   }
 
   get osAvailable() {
-    if (this.portable || !this.storage.isEncryptionAvailable()) return false
-    if (process.platform === 'win32' || process.platform === 'darwin') return true
-    const allowed = ['gnome_libsecret', 'kwallet', 'kwallet5', 'kwallet6']
-    return process.platform === 'linux' && allowed.includes(this.storage.getSelectedStorageBackend())
+    try {
+      if (this.portable || !this.storage.isEncryptionAvailable()) return false
+      if (process.platform === 'win32' || process.platform === 'darwin') return true
+      const allowed = ['gnome_libsecret', 'kwallet', 'kwallet5', 'kwallet6']
+      return process.platform === 'linux' && allowed.includes(this.storage.getSelectedStorageBackend())
+    } catch {
+      // app.state must remain available even if the native keychain is offline.
+      return false
+    }
   }
 
   private path(id: string) {

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { chmodSync, lstatSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { lstatSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
@@ -27,6 +27,14 @@ const archiveBytes = 64 * 1024 ** 2
 const snapshotBytes = 256 * 1024 ** 2
 const chatLimit = 10000
 const messageLimit = 100000
+const recordLimits = {
+  chats: chatLimit,
+  messages: messageLimit,
+  folders: chatLimit,
+  presets: 10000,
+  providers: 10000,
+  models: 100000,
+}
 const publicChat = chatSchema.pick({
   id: true,
   title: true,
@@ -51,10 +59,10 @@ const archiveSchema = z.strictObject({
 })
 const snapshotSchema = z.strictObject({
   settings: settingsSchema,
-  providers: z.array(providerSchema).max(10000),
-  models: z.array(modelSchema).max(100000),
-  presets: z.array(presetSchema).max(10000),
-  folders: z.array(folderSchema).max(chatLimit),
+  providers: z.array(providerSchema).max(recordLimits.providers),
+  models: z.array(modelSchema).max(recordLimits.models),
+  presets: z.array(presetSchema).max(recordLimits.presets),
+  folders: z.array(folderSchema).max(recordLimits.folders),
   chats: z.array(chatSchema).max(chatLimit),
 })
 
@@ -167,13 +175,38 @@ export function privatelyWrite(database: string, path: string, data: string) {
   atomicWrite(database, path, (temp) => writeFileSync(temp, data, { flag: 'wx', mode: 0o600, flush: true }))
 }
 
+// SQLite foreign keys only check child → parent. An incomplete message would
+// disappear in readMessages' inner join, even if quick_check reports success.
+function checkRecords(db: DatabaseSync) {
+  for (const [table, limit] of Object.entries(recordLimits)) {
+    if (Number(db.prepare('SELECT count(*) AS n FROM ' + table).get()?.n) > limit)
+      throw new Error('snapshot_too_large')
+  }
+  const inconsistent = db
+    .prepare(
+      `
+    SELECT 1 FROM messages m
+      LEFT JOIN message_parts p ON p.message_id=m.id
+      LEFT JOIN generation_runs g ON g.message_id=m.id
+      WHERE p.message_id IS NULL OR (m.role='assistant') != (g.message_id IS NOT NULL)
+    UNION ALL SELECT 1 FROM providers WHERE id IS NOT json_extract(config, '$.id')
+    UNION ALL SELECT 1 FROM presets WHERE id IS NOT json_extract(config, '$.id')
+    UNION ALL SELECT 1 FROM models WHERE id IS NOT json_extract(config, '$.id')
+      OR provider_id IS NOT json_extract(config, '$.providerId')
+      OR api_id IS NOT json_extract(config, '$.apiId')
+    LIMIT 1
+  `,
+    )
+    .get()
+  if (inconsistent) throw new Error('invalid_snapshot')
+}
+
 export function writeSnapshot(db: DatabaseSync, database: string, path: string) {
   atomicWrite(database, path, (temp) => {
-    const count = (table: 'chats' | 'messages') =>
-      Number(db.prepare('SELECT count(*) AS n FROM ' + table).get()?.n)
-    if (count('chats') > chatLimit || count('messages') > messageLimit) throw new Error('snapshot_too_large')
+    checkRecords(db)
+    // VACUUM accepts an empty file. Restrict access before the first page is written.
+    writeFileSync(temp, '', { flag: 'wx', mode: 0o600 })
     db.prepare('VACUUM INTO ?').run(temp)
-    if (process.platform !== 'win32') chmodSync(temp, 0o600)
     if (lstatSync(temp).size > snapshotBytes) throw new Error('snapshot_too_large')
   })
 }
@@ -198,6 +231,7 @@ export function readSnapshot(db: DatabaseSync, database: string, path: string) {
     ) {
       throw new Error('schema_mismatch')
     }
+    checkRecords(source)
     const state = snapshotSchema.parse(readState(source))
     for (const provider of state.providers) validateProvider(provider)
     const transcripts = validateTranscripts(

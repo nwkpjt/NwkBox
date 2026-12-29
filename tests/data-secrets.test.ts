@@ -95,3 +95,17 @@ it('locks on restart and authenticates the password, provider identity and entir
   corrupted.remove(providerId)
   expect(corrupted.status(providerId)).toBe('none')
 })
+
+it('keeps session credentials usable when the operating system keychain probe throws', () => {
+  const secrets = new Secrets(root, false, {
+    ...storage,
+    isEncryptionAvailable() {
+      throw new Error('keychain unavailable')
+    },
+  })
+  expect(secrets.osAvailable).toBe(false)
+  expect(() => secrets.set(providerId, credentials, 'os')).toThrow('os_unavailable')
+  expect(storage.encryptString).not.toHaveBeenCalled()
+  secrets.set(providerId, credentials, 'session')
+  expect(secrets.get(providerId)).toEqual(credentials)
+})

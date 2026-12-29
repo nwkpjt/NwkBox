@@ -90,6 +90,16 @@ it('indexes Russian prefixes and removes stale FTS rows for edits and deletes', 
   expect(store.search('диалог')).toEqual([])
 })
 
+it('keeps a single searchable title across draft edits and renames', () => {
+  for (const draft of ['x', 'xy', 'xyz']) store.saveChat({ ...chat, draft })
+  expect(store.state().chats[0].draft).toBe('xyz')
+  expect(store.search('диалог')).toHaveLength(1)
+  expect(store.search('xyz')).toEqual([])
+  store.saveChat({ ...chat, title: 'Новая тема' })
+  expect(store.search('диалог')).toEqual([])
+  expect(store.search('новая')).toMatchObject([{ chatId: chat.id }])
+})
+
 it('rejects invalid parent/leaf ownership and rolls back multi-step updates', () => {
   const id = randomUUID()
   expect(() => store.saveChat({ ...chat, id })).toThrow()
@@ -250,4 +260,45 @@ it('keeps history after model and folder removal and enforces per-provider uniqu
   expect(store.state().chats[0]).toMatchObject({ modelId: undefined, folderId: undefined })
   expect(store.state().models).toEqual([])
   expect(store.messages(chat.id)).toHaveLength(2)
+})
+
+it.each([
+  ['missing text in an inactive branch', 'DELETE FROM message_parts WHERE message_id = ?'],
+  ['missing generation metadata', 'DELETE FROM generation_runs WHERE message_id = ?'],
+  ['inconsistent provider identity', "UPDATE providers SET config=json_set(config, '$.id', ?)"],
+])('rejects a snapshot with %s before replacing the current profile', (_, sql) => {
+  const alternate = { ...reply, id: randomUUID(), text: 'other branch' }
+  store.putMessage(alternate)
+  const file = join(root, 'damaged.sqlite')
+  store.backup(file)
+  const snapshot = new DatabaseSync(file)
+  try {
+    snapshot.prepare(sql).run(alternate.id)
+  } finally {
+    snapshot.close()
+  }
+  const provider = store.state().providers[0]
+  const previous = store.secretId(provider.id)
+  store.saveChat({ ...chat, draft: 'new draft' })
+  expect(() => store.restore(file)).toThrow('invalid_snapshot')
+  expect(store.secretId(provider.id)).toBe(previous)
+  expect(store.state().chats[0].draft).toBe('new draft')
+  expect(store.messages(chat.id)).toEqual([question, reply, alternate])
+})
+
+it('preserves the last valid backup when a source message is incomplete', () => {
+  const file = join(root, 'last-good.sqlite')
+  store.backup(file)
+  if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600)
+  const original = readFileSync(file)
+  const profile = new DatabaseSync(join(root, 'nwkbox.sqlite'))
+  try {
+    profile.prepare('DELETE FROM message_parts WHERE message_id=?').run(reply.id)
+  } finally {
+    profile.close()
+  }
+  expect(() => store.backup(file)).toThrow('invalid_snapshot')
+  expect(readFileSync(file).equals(original)).toBe(true)
+  store.restore(file)
+  expect(store.messages(chat.id)).toEqual([question, reply])
 })
