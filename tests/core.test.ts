@@ -80,6 +80,13 @@ describe('SSE', () => {
     const raw = ':ping\r\n\r\ndata: {"a":\r\ndata: "привет 🐈"}\r\n\r\ndata: [DONE]\r\n\r\n'
     expect(await collect(parseSSE(pieces(raw)))).toEqual([{ a: 'привет 🐈' }, '[DONE]'])
   })
+  it('dispatches complete CR-only events before waiting for another packet', async () => {
+    async function* packets() {
+      yield Buffer.from('data: [DONE]\r\r')
+      throw new Error('Unexpected read after [DONE]')
+    }
+    expect((await parseSSE(packets()).next()).value).toBe('[DONE]')
+  })
   it('rejects malformed JSON', async () => {
     await expect(collect(parseSSE(pieces('data: {\n\n')))).rejects.toMatchObject({ kind: 'protocol' })
   })
@@ -111,6 +118,21 @@ describe('requests', () => {
       model: 'wire-model',
       messages: [{ role: 'user', content: 'hello' }],
       stream: true,
+    })
+  })
+  it('applies non-streaming and reasoning capabilities on model switch', () => {
+    const provider = { ...profile, includeUsage: true }
+    const params = { effort: 'high' }
+    const next: Model = { ...model, apiId: 'next', api: { streaming: 'no', reasoning: 'no' } }
+    expect(buildRequest(provider, model, params, [message]).body).toMatchObject({
+      stream: true,
+      stream_options: { include_usage: true },
+      reasoning_effort: 'high',
+    })
+    expect(buildRequest(provider, next, params, [message]).body).toEqual({
+      model: 'next',
+      messages: [{ role: 'user', content: 'hello' }],
+      stream: false,
     })
   })
   it('prioritizes manual capabilities, disables params and protects reserved fields', () => {
@@ -215,6 +237,58 @@ describe('loopback integration', () => {
     ])
     expect(request).toEqual(['GET', '/api/custom/list', 'Bearer test-key', 'header-secret'])
   })
+  it.each(['\uFEFF{"data":[{"id":"a"}]}', '{"error":null,"data":[{"id":"a"}]}'])(
+    'accepts a valid model list with a UTF-8 BOM or null error (#%#)',
+    async (response) => {
+      const provider = await serve((_req, res) => res.end(response))
+      expect(await listModels(provider, credentials, signal)).toEqual([{ id: 'a', api: {} }])
+    },
+  )
+  it('rejects invalid UTF-8 instead of saving a corrupted model id', async () => {
+    const provider = await serve((_req, res) => {
+      res.write('{"data":[{"id":"')
+      res.write(Buffer.from([0xff]))
+      res.end('"}]}')
+    })
+    await expect(listModels(provider, credentials, signal)).rejects.toMatchObject({ kind: 'protocol' })
+  })
+  it('accepts metadata chunks and keeps one choice when streamed indices are interleaved', async () => {
+    const chunks = [
+      { choices: [], prompt_filter_results: [] },
+      { choices: [{ index: 1, delta: { content: 'other' }, finish_reason: 'length' }] },
+      { choices: [{ index: 0, delta: { reasoning_content: '', reasoning: 'analysis' } }] },
+      { choices: [{ index: 0, delta: { content: 'answer' }, finish_reason: 'stop' }] },
+      { choices: [{ index: 1, delta: { content: 'other' } }] },
+      { choices: [], usage: { completion_tokens: 5 } },
+    ]
+    const provider = await serve((_req, res) =>
+      res.end(chunks.map((chunk) => 'data: ' + JSON.stringify(chunk) + '\n\n').join('') + 'data: [DONE]\n\n'),
+    )
+    expect(await collect(stream(provider, credentials, {}, signal))).toMatchObject([
+      { type: 'reasoning_delta', text: 'analysis' },
+      { type: 'text_delta', text: 'answer' },
+      { type: 'usage', output: 5 },
+      { type: 'finish', reason: 'stop' },
+    ])
+  })
+  it.each(['message', 'delta'])('displays a refusal in %s without leaking credentials', async (field) => {
+    const raw = JSON.stringify({
+      choices: [{ [field]: { content: null, refusal: 'Declined test-key' }, finish_reason: 'stop' }],
+    })
+    const provider = await serve((_req, res) => res.end(field === 'delta' ? 'data: ' + raw + '\n\n' : raw))
+    expect(await collect(stream(provider, credentials, {}, signal))).toEqual([
+      { type: 'text_delta', text: 'Declined •••' },
+      { type: 'finish', reason: 'stop' },
+    ])
+  })
+  it('preserves usage but rejects an empty completion', async () => {
+    const provider = await serve((_req, res) =>
+      res.end('data: {"choices":[],"usage":{"prompt_tokens":12}}\n\ndata: [DONE]\n\n'),
+    )
+    const iter = stream(provider, credentials, {}, signal)
+    expect((await iter.next()).value).toMatchObject({ type: 'usage', input: 12 })
+    await expect(iter.next()).rejects.toMatchObject({ kind: 'protocol' })
+  })
   it('accepts ordinary JSON and custom reasoning fields', async () => {
     let request
     const provider = await serve(async (req, res) => {
@@ -265,6 +339,8 @@ describe('loopback integration', () => {
   })
   it.each([
     ['', 'interrupted'],
+    ['data: {"choices":[{"finish_reason":"error"}]}\n\n', 'protocol'],
+    ['data: {"choices":[{"error":{"message":"insufficient_quota"}}]}\n\n', 'quota'],
     ['data: {"error":{"message":"insufficient_quota"}}\n\n', 'quota'],
   ])('keeps partial output on terminal failure %s', async (trailer, kind) => {
     const provider = await serve((_req, res) =>

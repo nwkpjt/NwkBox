@@ -21,6 +21,7 @@ function parseJSON(data: string): unknown {
 export async function* parseSSE(source: AsyncIterable<Uint8Array>) {
   const decoder = new TextDecoder('utf-8', { fatal: true })
   let pending = ''
+  let afterCR = false
   let data: string[] = []
   let total = 0
   let eventSize = 0
@@ -51,15 +52,19 @@ export async function* parseSSE(source: AsyncIterable<Uint8Array>) {
   for await (const bytes of source) {
     total += bytes.byteLength
     if (total > maxResponse) throw new ProviderError('protocol', 'SSE size')
+    let chunk: string
     try {
-      pending += decoder.decode(bytes, { stream: true })
+      chunk = decoder.decode(bytes, { stream: true })
     } catch {
       throw new ProviderError('protocol', 'UTF-8')
     }
-    // Defer a trailing CR; LF can arrive in the next packet.
-    const endCR = pending.endsWith('\r')
-    const lines = (endCR ? pending.slice(0, -1) : pending).split(/\r\n|[\r\n]/)
-    pending = lines.pop()! + (endCR ? '\r' : '')
+    if (!chunk) continue
+    // CR alone ends a line immediately. Ignore a following LF across packet boundaries.
+    if (afterCR && chunk.startsWith('\n')) chunk = chunk.slice(1)
+    afterCR = chunk.endsWith('\r')
+    const lines = chunk.split(/\r\n|[\r\n]/)
+    lines[0] = pending + lines[0]
+    pending = lines.pop()!
     if (pending.length > maxEvent) throw new ProviderError('protocol', 'SSE size')
     for (const text of lines) yield* line(text)
   }
@@ -68,7 +73,7 @@ export async function* parseSSE(source: AsyncIterable<Uint8Array>) {
   } catch {
     throw new ProviderError('protocol', 'UTF-8')
   }
-  if (pending) yield* line(pending.replace(/\r$/, ''))
+  if (pending) yield* line(pending)
   if (json) yield parseJSON(data.join('\n'))
   else yield* line('')
 }
@@ -81,11 +86,16 @@ const usageSchema = z.object({
   completion_tokens_details: z.object({ reasoning_tokens: count.nullish() }).nullish(),
   cost: z.number().nonnegative().nullish(),
 })
-const deltaSchema = z.looseObject({ content: z.string().nullish() })
+const deltaSchema = z.looseObject({
+  content: z.string().nullish(),
+  refusal: z.string().nullish(),
+})
 const responseSchema = z.object({
   choices: z
     .array(
       z.object({
+        index: z.int().nonnegative().nullish(),
+        error: z.unknown().optional(),
         delta: deltaSchema.nullish(),
         message: deltaSchema.nullish(),
         finish_reason: z.string().nullish(),
@@ -130,6 +140,7 @@ export async function* decodeEvents(
   received: () => void,
 ): AsyncGenerator<StreamEvent> {
   let finished = ''
+  let hasOutput = false
   let reasoning = false
   let tail = ''
   const secrets = secretValues(credentials)
@@ -165,17 +176,24 @@ export async function* decodeEvents(
       const result = responseSchema.safeParse(item)
       if (!result.success) throw new ProviderError('protocol', 'Chat Completions')
       const { choices, usage } = result.data
-      const choice = choices?.[0]
-      if (!usage && !choice) throw new ProviderError('protocol', 'choices')
+      // Metadata-only chunks may precede the first token. The chat displays one
+      // completion, so never append other interleaved choices to its text.
+      if (!usage && !choices) throw new ProviderError('protocol', 'choices')
+      const choice = choices?.find((entry) => (entry.index ?? 0) === 0)
       received()
       const delta = choice?.delta ?? choice?.message
       if (delta) {
-        const raw = fields.map((name) => delta[name]).find((value) => typeof value === 'string')
+        const raw = fields.map((name) => delta[name]).find((value) => typeof value === 'string' && value)
         if (typeof raw === 'string') {
+          hasOutput = true
           const text = reasoningFilter.feed(raw)
           if (text) yield { type: 'reasoning_delta', text }
         }
-        if (delta.content) yield* content(textFilter.feed(delta.content))
+        const answer = delta.content || delta.refusal
+        if (answer) {
+          hasOutput = true
+          yield* content(textFilter.feed(answer))
+        }
       }
       if (usage) {
         yield {
@@ -187,6 +205,8 @@ export async function* decodeEvents(
           cost: usage.cost ?? undefined,
         }
       }
+      if (choice?.error) throw remoteError(200, choice, credentials)
+      if (choice?.finish_reason === 'error') throw new ProviderError('protocol', 'finish_reason: error')
       if (choice?.finish_reason) finished = choice.finish_reason
       else if (choice?.message) finished = 'stop'
     }
@@ -198,5 +218,7 @@ export async function* decodeEvents(
   yield* content(textFilter.feed('', true), true)
   if (failure) throw failure
   if (!finished) throw new ProviderError('interrupted', 'EOF')
-  yield { type: 'finish', reason: redact(finished, credentials).slice(0, 128) }
+  const reason = redact(finished, credentials).slice(0, 128)
+  if (!hasOutput) throw new ProviderError('protocol', 'Empty completion: ' + reason)
+  yield { type: 'finish', reason }
 }

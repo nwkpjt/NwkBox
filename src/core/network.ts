@@ -70,7 +70,7 @@ async function readJson(response: http.IncomingMessage, maxBytes = 8 * 1024 * 10
     chunks.push(chunk)
   }
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks)))
   } catch {
     throw new ProviderError('protocol', 'JSON')
   }
@@ -167,7 +167,8 @@ const modelList = z.object({
 
 export async function listModels(provider: Provider, credentials: Credentials, signal: AbortSignal) {
   for await (const raw of exchange(provider, credentials, signal, readSingle)) {
-    if (raw && typeof raw === 'object' && 'error' in raw) throw remoteError(200, raw, credentials)
+    if (raw && typeof raw === 'object' && 'error' in raw && raw.error)
+      throw remoteError(200, raw, credentials)
     const parsed = modelList.safeParse(raw)
     if (!parsed.success) throw new ProviderError('protocol', 'models.data')
     const models = new Map<string, { id: string; api: Capabilities }>()
