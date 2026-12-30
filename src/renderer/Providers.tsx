@@ -505,7 +505,9 @@ function ProviderEditor({
         <div ref={resultHeading} className="row success" role="status">
           <Check />
           {empty
-            ? t('Список пуст. Добавьте модель по ID.', 'Empty list. Add a model by ID.')
+            ? models.length
+              ? t('Список пуст. Показаны сохранённые модели.', 'Empty list. Showing saved models.')
+              : t('Список пуст. Добавьте модель по ID.', 'Empty list. Add a model by ID.')
             : connected.has(p.id)
               ? t('Подключено. Моделей', 'Connected. Models') + ' · ' + models.length
               : t('Сохранено', 'Saved')}

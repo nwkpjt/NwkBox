@@ -196,6 +196,9 @@ export function register(win: BrowserWindow, entry: string, db: Store, secrets: 
       try {
         const found = await listModels(provider, secrets.get(db.secretId(id)), controller.signal)
         if (controller.signal.aborted) throw new ProviderError('aborted', 'Connection')
+        // An empty catalog can also mean a temporarily unavailable index.
+        // Keep configured IDs usable until a nonempty catalog replaces it.
+        if (found.length === 0) return []
         const known = db.state().models.filter((m) => m.providerId === id)
         const index = new Map(known.map((m) => [m.apiId, m]))
         const models: Model[] = found.map(({ id: apiId, api }) => {

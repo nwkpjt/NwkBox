@@ -67,7 +67,13 @@
   color: var(--on-active);
   font-size: var(--small);
 }
-.web-query {max-height: 6em; overflow: auto; overflow-wrap: anywhere; border-left: 2px solid var(--accent); padding-left: 12px;}
+.web-query {
+  max-height: 6em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border-left: 2px solid var(--accent);
+  padding-left: 12px;
+}
 span.web-searching svg {
   animation: web-turn 2.5s linear infinite;
 }

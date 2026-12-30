@@ -71,7 +71,8 @@ export function WebDialog({
           e.preventDefault()
           if (!valid || saving) return
           save(true)
-          const stored = endpoint === state.settings.searchEndpoint || await settings({ searchEndpoint: endpoint })
+          const stored =
+            endpoint === state.settings.searchEndpoint || (await settings({ searchEndpoint: endpoint }))
           save(false)
           if (stored) enable(endpoint)
         }}
@@ -105,7 +106,11 @@ export function WebDialog({
             )}
           </div>
         )}
-        {retry && <div className="web-query" data-testid="web-query">{query}</div>}
+        {retry && (
+          <div className="web-query" data-testid="web-query">
+            {query}
+          </div>
+        )}
         <div className="web-privacy">
           <Globe />
           <div>

@@ -12,8 +12,36 @@ import { docxFile, pdfFile } from '../fixtures/documents'
 
 const pageErrors: string[] = []
 const requests: Record<string, unknown>[] = []
+let emptyCatalog = false
+const queries: { query: string; authenticated: boolean }[] = []
 const server = createServer(async (req, res) => {
+  if (req.url?.startsWith('/find/search?')) {
+    const query = new URL(req.url, 'http://localhost').searchParams.get('q') ?? ''
+    queries.push({ query, authenticated: !!req.headers.authorization })
+    if (query === 'wait for search') return
+    res.setHeader('content-type', 'application/json')
+    res.end(
+      JSON.stringify({
+        results:
+          query === 'nothing here'
+            ? []
+            : [
+                {
+                  title: 'Electron · Releases',
+                  url: 'https://www.electronjs.org/releases',
+                  content: 'Fixture version 42',
+                },
+                { title: 'Chromium · Project', url: 'https://www.chromium.org/', content: 'Second snippet' },
+              ],
+      }),
+    )
+    return
+  }
   if (req.url === '/slow/models') return
+  if (emptyCatalog && req.url === '/v1/models') {
+    res.end('{"data":[]}')
+    return
+  }
   if (req.url === '/v1/models' || req.url === '/second/models') {
     res.setHeader('content-type', 'application/json')
     res.end(
@@ -46,6 +74,7 @@ const server = createServer(async (req, res) => {
     correctProviderKey: req.headers.authorization === 'Bearer ' + expected,
   })
   const prompt = body.messages.at(-1).content
+  if (body.model === 'Boreal' && prompt === 'Count from one to five in English.') return
   if (prompt === 'await-first-token') return
   if (prompt === 'timeout' && requests.filter((r) => JSON.stringify(r).includes('timeout')).length === 1)
     return
@@ -123,6 +152,8 @@ test.afterAll(() => {
   server.close()
 })
 test.beforeEach(() => {
+  emptyCatalog = false
+  queries.length = 0
   requests.length = 0
   pageErrors.length = 0
   root = mkdtempSync(join(tmpdir(), 'nwkbox-test-'))
@@ -1224,4 +1255,158 @@ test('compact history dismisses safely and never hides the keyboard target', asy
   await expect(id('thinking')).toBeFocused()
   expect(requests).toHaveLength(0)
   expect(pageErrors).toEqual([])
+})
+
+test('web search is per turn, private, cancellable and preserves branch sources on restart', async () => {
+  await localChat()
+  const endpoint = 'http://127.0.0.1:' + (server.address() as AddressInfo).port + '/find'
+  const text = 'What changed in Electron?'
+  await id('composer').fill(text)
+  await expect(id('web-toggle')).toHaveAttribute('aria-pressed', 'false')
+  await id('web-toggle').click()
+  await id('web-endpoint').fill('https://user:pass@example.org/')
+  await expect(id('web-enable')).toBeDisabled()
+  await id('web-endpoint').fill(endpoint)
+  await id('web-enable').click()
+  await expect(id('web-toggle')).toHaveAttribute('aria-pressed', 'true')
+  await id('params').click()
+  await expect(id('budget')).toBeVisible()
+  await page.keyboard.press('Escape')
+  expect(queries).toEqual([])
+  await id('send').click()
+  await expect(id('web-sources')).toHaveCount(1)
+  await expect(id('stop')).toHaveCount(0)
+  expect(queries).toEqual([{ query: text, authenticated: false }])
+  expect(JSON.stringify(requests[0])).toContain('Fixture version 42')
+  await expect(id('user')).toHaveText(new RegExp('What changed'))
+  await expect(id('user')).not.toContainText('Fixture version')
+  await expect(id('web-toggle')).toHaveAttribute('aria-pressed', 'false')
+  await id('web-sources').locator('summary').click()
+  await expect(id('web-sources').getByRole('button')).toHaveCount(2)
+  await page.mouse.move(5, 5)
+  await shot('web-search')
+  await app.close()
+  await launch()
+  await expect(id('web-sources')).toContainText('Electron · Releases')
+  await id('composer').fill('No search')
+  await id('send').click()
+  await expect(id('assistant')).toHaveCount(2)
+  await expect(id('stop')).toHaveCount(0)
+  expect(queries).toHaveLength(1)
+  expect(JSON.stringify(requests[1])).not.toContain('Fixture version 42')
+  async function ask(question: string) {
+    await id('composer').fill(question)
+    await id('web-toggle').click()
+    await expect(id('web-endpoint')).toHaveValue(endpoint)
+    await id('web-enable').click()
+    await id('send').click()
+  }
+  await ask('wait for search')
+  await expect(id('web-searching')).toBeVisible()
+  await expect.poll(() => queries.length).toBe(2)
+  await id('stop').click()
+  await expect(id('assistant').last()).toContainText('Stopped')
+  await ask('nothing here')
+  await expect(id('assistant').last()).toContainText('No sources found')
+  expect(requests).toHaveLength(2)
+  await id('assistant').filter({ hasText: 'No sources found' }).getByTestId('web-retry').click()
+  await expect(id('web-query')).toHaveText('nothing here')
+  await id('web-enable').click()
+  await expect.poll(() => queries.length).toBe(4)
+  await expect(id('assistant').last()).toContainText('No sources found')
+  expect(queries[3].query).toBe('nothing here')
+  await id('assistant').filter({ hasText: 'No sources found' }).getByTestId('web-skip').click()
+  await id('confirm').click()
+  await expect.poll(() => requests.length).toBe(3)
+  await expect(id('stop')).toHaveCount(0)
+  expect(queries).toHaveLength(4)
+  expect(pageErrors).toEqual([])
+})
+
+test('provider catalog configures one model and probes only after consent', async () => {
+  await launch()
+  await id('lang').selectOption('en')
+  await id('continue').click()
+  await id('provider').selectOption('new')
+  await id('provider-name').fill('Local API')
+  await id('base-url').fill('http://127.0.0.1:' + (server.address() as AddressInfo).port + '/v1')
+  await id('api-key').fill('local-test-one')
+  await id('connect').click()
+  const rows = id('provider-model-row')
+  await expect(rows).toHaveCount(2)
+  await id('provider-model-filter').fill('atlas')
+  await expect(rows).toHaveCount(1)
+  await id('configure-model').click()
+  await id('visionInput').selectOption('no')
+  await id('save-model').click()
+  await expect(id('save-model')).toContainText('Saved')
+  await page.keyboard.press('Escape')
+  await expect(id('provider-model-filter')).toHaveValue('atlas')
+  await id('probe-model').click()
+  await id('probe-effort').selectOption('high')
+  expect(requests).toHaveLength(0)
+  await id('probe-start').click()
+  await expect(id('probe-result-streaming')).toHaveAttribute('data-support', 'yes')
+  await expect(id('probe-result-reasoning')).toHaveAttribute('data-support', 'yes')
+  await expect(id('probe-result-visionInput')).toHaveAttribute('data-support', 'unknown')
+  await expect(id('probe-result-textInput')).toHaveAttribute('data-support', 'yes')
+  expect(requests).toHaveLength(4)
+  expect(requests.every((x) => x.model === 'Atlas' && x.correctProviderKey)).toBe(true)
+  expect(requests[3].reasoning_effort).toBe('high')
+  await shot('model-check')
+  await id('probe-close').click()
+  await id('connect').click()
+  await expect(id('connect')).toBeEnabled()
+  await id('provider-model-filter').fill('Atlas')
+  await id('configure-model').click()
+  await expect(id('visionInput')).toHaveValue('no')
+  await page.keyboard.press('Escape')
+  await id('provider-model-filter').fill('Boreal')
+  await id('probe-model').click()
+  await id('probe-start').click()
+  await expect.poll(() => requests.length).toBe(5)
+  await id('probe-stop').click()
+  await expect(id('probe-start')).toBeEnabled()
+  await page.keyboard.press('Escape')
+  await id('finish').click()
+  await expect(id('composer')).toBeVisible()
+  await expect(id('user')).toHaveCount(0)
+  expect(requests).toHaveLength(5)
+  expect(pageErrors).toEqual([])
+})
+
+test('empty refresh keeps the saved catalog and a failed search setting never enables transmission', async () => {
+  await localChat()
+  await id('settings').click()
+  await id('provider').selectOption({ label: 'Local API' })
+  await expect(id('provider-model-row')).toHaveCount(2)
+  emptyCatalog = true
+  await id('connect').click()
+  await expect(page.getByText('Empty list. Showing saved models.')).toBeVisible()
+  await expect(id('provider-model-row')).toHaveCount(2)
+  await id('configure-model').first().click()
+  await page.keyboard.press('Escape')
+  await expect(id('settings')).toBeAttached()
+  await expect(id('provider-model-filter')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await id('composer').fill('keep local')
+  const db = new DatabaseSync(join(root, 'nwkbox.sqlite'))
+  try {
+    db.exec(
+      "CREATE TRIGGER block_search BEFORE INSERT ON settings BEGIN SELECT RAISE(ABORT,'disk full'); END",
+    )
+    await id('web-toggle').click()
+    await id('web-endpoint').fill('http://127.0.0.1:8888')
+    await id('web-enable').click()
+    await expect(page.getByRole('dialog', { name: 'Error' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(id('web-endpoint')).toHaveValue('http://127.0.0.1:8888')
+    await page.keyboard.press('Escape')
+    await expect(id('web-toggle')).toHaveAttribute('aria-pressed', 'false')
+    await expect(id('composer')).toHaveValue('keep local')
+    expect(queries).toHaveLength(0)
+    expect(requests).toHaveLength(0)
+  } finally {
+    db.close()
+  }
 })

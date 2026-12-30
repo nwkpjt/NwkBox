@@ -375,7 +375,7 @@ export function Bubble({
         )}
         <CopyText value={m.text} />
         {!user && m.sources && m.status === 'completed' && (
-          <Icon label={t('Повторить с поиском','Retry with search')} disabled={busy} onClick={searchAgain}>
+          <Icon label={t('Повторить с поиском', 'Retry with search')} disabled={busy} onClick={searchAgain}>
             <Globe />
           </Icon>
         )}
