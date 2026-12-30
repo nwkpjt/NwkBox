@@ -7,7 +7,22 @@ import { resolve } from 'node:path'
 rmSync('dist', { recursive: true, force: true })
 mkdirSync('dist', { recursive: true })
 const icon = createCanvas(512, 512)
-icon.getContext('2d').drawImage(await loadImage('assets/brand/icon.svg'), 0, 0, 512, 512)
+// Frame the supplied monochrome SVG in the app palette for the window and both installers.
+const ctx = icon.getContext('2d')
+ctx.drawImage(await loadImage('assets/brand/icon.svg'), 0, 0, 512, 512)
+for (const [mode, color] of [
+  ['difference', '#ffffff'],
+  ['multiply', '#ff7921'],
+  ['screen', '#191a1d'],
+]) {
+  ctx.globalCompositeOperation = mode
+  ctx.fillStyle = color
+  ctx.fillRect(0, 0, 512, 512)
+}
+ctx.globalCompositeOperation = 'destination-in'
+ctx.beginPath()
+ctx.roundRect(0, 0, 512, 512, 108)
+ctx.fill()
 writeFileSync('dist/icon.png', icon.toBuffer('image/png'))
 await build({
   entryPoints: { main: 'src/main/index.ts', preload: 'src/preload/index.ts', worker: 'src/workers/index.ts' },

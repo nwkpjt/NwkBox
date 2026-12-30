@@ -1,9 +1,10 @@
+import { Wordmark } from './Brand'
 import { useContext, useState } from 'react'
 import { ArrowRight, Check, PlugZap, Trash2 } from 'lucide-react'
 import type { Provider, SecretMode, Model, Problem } from '../shared/types'
 import type { SecretInput } from '../shared/ipc-contract'
 import { EditContext, useEditScope, useEditorState } from './edits'
-import { Brand, Blueprint, Feedback, useT } from './ui'
+import { Blueprint, Feedback, useT } from './ui'
 import { api, useWorkspace } from './workspace'
 
 export function Appearance() {
@@ -47,9 +48,7 @@ export function Welcome() {
     <main className="welcome">
       <section className="wizard">
         <aside className="cover">
-          <strong className="wordmark">
-            <Brand /> NwkBox
-          </strong>
+          <Wordmark />
           <Blueprint />
           <small>Developed by NWK Project</small>
         </aside>

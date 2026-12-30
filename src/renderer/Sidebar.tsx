@@ -1,3 +1,4 @@
+import { Wordmark } from './Brand'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Archive,
@@ -18,7 +19,7 @@ import {
 import type { Chat, SearchHit } from '../shared/types'
 import type { Result } from '../shared/ipc-contract'
 import { api, useWorkspace } from './workspace'
-import { Brand, Dialog, Feedback, Icon, useT } from './ui'
+import { Dialog, Feedback, Icon, useT } from './ui'
 
 function Results({ query }: { query: string }) {
   const t = useT()
@@ -152,9 +153,7 @@ export function Sidebar({ collapse, hasDraft }: { collapse: () => void; hasDraft
       }}
     >
       <div className="row spread">
-        <strong className="wordmark">
-          <Brand /> NwkBox
-        </strong>
+        <Wordmark />
         <Icon label={t('Свернуть', 'Collapse')} onClick={collapse}>
           <PanelLeftClose />
         </Icon>

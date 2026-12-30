@@ -1,4 +1,5 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
+import { createCanvas, loadImage } from '@napi-rs/canvas'
 import { DatabaseSync } from 'node:sqlite'
 import { createServer } from 'node:http'
 import { writeFileSync, mkdtempSync, rmSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
@@ -543,6 +544,36 @@ async function localChat() {
   await id('finish').click()
   await expect(id('composer')).toBeVisible()
 }
+
+test('local symbol and lettering render in both themes and in About', async () => {
+  await launch()
+  const markIn = (area: string) => page.locator(area).getByRole('img', { name: 'NwkBox', exact: true })
+  await expect(markIn('.cover')).toBeVisible()
+  await id('skip').click()
+  // An SVG wrapper can be visible even when the referenced file was not packaged.
+  async function checkArtwork(area: string) {
+    const mark = markIn(area)
+    await expect(mark).toBeVisible()
+    for (const selector of ['.brand', '.lettering']) {
+      const png = await mark.locator(selector).screenshot({ animations: 'disabled' })
+      const image = await loadImage(png)
+      const ctx = createCanvas(image.width, image.height).getContext('2d')
+      ctx.drawImage(image, 0, 0)
+      const pixels = ctx.getImageData(0, 0, image.width, image.height).data
+      const green = pixels.filter((_, i) => i % 4 === 1)
+      expect(Math.max(...green) - Math.min(...green)).toBeGreaterThan(70)
+    }
+  }
+  await checkArtwork('.sidebar')
+  await id('settings').click()
+  await id('tab-interface').click()
+  await id('theme').selectOption('light')
+  await id('tab-about').click()
+  await checkArtwork('dialog')
+  await page.keyboard.press('Escape')
+  await checkArtwork('.sidebar')
+  expect(pageErrors).toEqual([])
+})
 
 test('chat motion follows the OS preference and keeps keyboard and screen reader feedback', async () => {
   await localChat()

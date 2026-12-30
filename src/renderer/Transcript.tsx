@@ -1,3 +1,4 @@
+import { Brand } from './Brand'
 import { isValidElement, memo, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import Markdown from 'react-markdown'
@@ -7,7 +8,7 @@ import katex from 'rehype-katex'
 import 'katex/dist/katex.min.css'
 import { ChevronLeft, ChevronRight, Eye, EyeOff, Image, Paperclip, Pencil, RotateCw } from 'lucide-react'
 import type { Message, Attachment, Problem } from '../shared/types'
-import { Brand, CopyText, Dialog, Feedback, Icon, useT } from './ui'
+import { CopyText, Dialog, Feedback, Icon, useT } from './ui'
 import { api, useWorkspace } from './workspace'
 
 async function loadHighlighter() {

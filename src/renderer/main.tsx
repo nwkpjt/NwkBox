@@ -1,3 +1,4 @@
+import { Brand, BrandDefs } from './Brand'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { PanelLeftOpen, PlugZap, SquarePen } from 'lucide-react'
@@ -7,7 +8,7 @@ import './motion.css'
 import type { Chat, Problem, Settings } from '../shared/types'
 import type { Result, Snapshot, Update } from '../shared/ipc-contract'
 import { api, WorkspaceContext, type Tab } from './workspace'
-import { Locale, Brand, Dialog, Feedback, Icon, type Translate } from './ui'
+import { Locale, Dialog, Feedback, Icon, type Translate } from './ui'
 import { Welcome } from './Providers'
 import { Preferences } from './Settings'
 import { StackArt } from './StackArt'
@@ -291,4 +292,9 @@ function App() {
   )
 }
 
-createRoot(document.getElementById('root')!).render(<App />)
+createRoot(document.getElementById('root')!).render(
+  <>
+    <BrandDefs />
+    <App />
+  </>,
+)

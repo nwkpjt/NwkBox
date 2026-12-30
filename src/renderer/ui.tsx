@@ -10,14 +10,6 @@ export function useT(): Translate {
   return (ru, en) => (lang === 'ru' ? ru : en)
 }
 
-export function Brand({ size = 28 }: { size?: number }) {
-  return (
-    <svg aria-hidden width={size} height={size} viewBox="0 0 32 32" fill="currentColor" className="brand">
-      <path d="M16 1 30 8 16 15 2 8Z M2 12 16 19 30 12 30 17 16 24 2 17Z M2 21 16 28 30 21 30 24 16 31 2 24Z" />
-    </svg>
-  )
-}
-
 export function Blueprint() {
   return (
     <svg aria-hidden viewBox="0 0 320 360" className="blueprint" fill="none">
@@ -37,10 +29,12 @@ export function Blueprint() {
           <circle cx="105" cy="143" r="2" fill="#ff994f" />
         </g>
       ))}
-      <path
-        d="M104 100 160 72 216 100 160 128Z M124 100 160 82 196 100 160 118Z"
-        fillRule="evenodd"
-        fill="#1e1e21"
+      <use
+        href="#nwk-symbol"
+        width="76"
+        height="76"
+        transform="translate(160 62) matrix(1 .5 -1 .5 0 0)"
+        color="#1e1e21"
       />
     </svg>
   )

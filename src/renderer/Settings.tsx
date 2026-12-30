@@ -1,3 +1,4 @@
+import { Wordmark } from './Brand'
 import { useState } from 'react'
 import {
   Blocks,
@@ -127,8 +128,9 @@ export function Preferences({ tab, close }: { tab: Tab; close: () => void }) {
             ))}
           {tab === 'about' && (
             <>
-              <h3>
-                NwkBox {state.version} {state.portable ? 'Portable' : ''}
+              <h3 className="row wrap">
+                <Wordmark />
+                {state.version} {state.portable ? 'Portable' : ''}
               </h3>
               <p>Developed by NWK Project</p>
               <button onClick={() => api.app.open('https://github.com/nwkpjt/NwkBox')}>GitHub ↗</button>

@@ -1,6 +1,6 @@
 import { memo } from 'react'
 
-// An exploded view of the three plates in the NwkBox mark.
+// Project the same symbol used in the sidebar onto the top plate.
 export const StackArt = memo(function StackArt() {
   return (
     <svg aria-hidden className="stack-art" viewBox="0 0 448 184" fill="none">
@@ -38,7 +38,13 @@ export const StackArt = memo(function StackArt() {
           {n ? (
             <path d="M-77 0 0 -38 77 0 0 38Z" fill="url(#hatch)" opacity={n === 1 ? 0.9 : 0.5} />
           ) : (
-            <path d="M-42 0 0 -21 42 0 0 21Z M-21 0 0 -10.5 21 0 0 10.5Z" fillRule="evenodd" fill="#222226" />
+            <use
+              href="#nwk-symbol"
+              width="42"
+              height="42"
+              transform="translate(0 -21) matrix(1 .5 -1 .5 0 0)"
+              color="#222226"
+            />
           )}
         </g>
       ))}

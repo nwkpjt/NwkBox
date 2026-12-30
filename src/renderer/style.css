@@ -71,8 +71,7 @@ body {
 }
 h1,
 h2,
-h3,
-.wordmark {
+h3 {
   font-weight: 800;
   line-height: 1.25;
   letter-spacing: -0.035em;
@@ -270,8 +269,23 @@ kbd {
   white-space: nowrap;
 }
 .wordmark {
-  font-size: 21px;
-  letter-spacing: -0.055em;
+  gap: 10px;
+  color: inherit;
+}
+.wordmark .brand {
+  flex: none;
+}
+.lettering {
+  width: 96px;
+  min-width: 0;
+  height: auto;
+}
+.cover .lettering {
+  width: 120px;
+}
+.cover .brand {
+  width: 34px;
+  height: 34px;
 }
 .row.wrap {
   flex-wrap: wrap;
@@ -412,9 +426,6 @@ img {
 .cover small,
 .cover .brand {
   color: #ff944d;
-}
-.cover .wordmark {
-  font-size: 25px;
 }
 .blueprint {
   width: calc(100% + 72px);
