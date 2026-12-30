@@ -452,7 +452,7 @@ describe('large vision uploads', () => {
     expect(chunked).toBeUndefined()
     expect(Buffer.concat(chunks).equals(Buffer.from(expected))).toBe(true)
   })
-  it.each(['timeout', 'aborted', 'rate_limit'])(
+  it.each(['timeout', 'aborted', 'network', 'rate_limit'])(
     'handles %s before the server reads the body',
     async (kind) => {
       const stop = new AbortController()
@@ -461,12 +461,21 @@ describe('large vision uploads', () => {
         calls++
         req.pause()
         if (kind === 'aborted') stop.abort()
-        if (kind === 'rate_limit') res.writeHead(429).end('{"error":{"message":"busy"}}')
+        if (kind === 'network') req.socket.destroy()
+        if (kind === 'rate_limit') {
+          // Closing a socket with unread data can reset it on Windows before the
+          // client sees the status. Send a complete, length-delimited response
+          // and let the client (or afterEach) close the connection.
+          const body = '{"error":{"message":"busy"}}'
+          res.writeHead(429, { 'Content-Length': Buffer.byteLength(body) })
+          res.write(body)
+        }
       })
       const read = collect(
         stream({ ...provider, firstTimeout: kind === 'timeout' ? 0.3 : 5 }, credentials, large, stop.signal),
       )
-      await expect(read).rejects.toMatchObject({ kind })
+      const expected = kind === 'rate_limit' ? { kind, detail: 'HTTP 429 busy' } : { kind }
+      await expect(read).rejects.toMatchObject(expected)
       expect(calls).toBe(1)
     },
   )
