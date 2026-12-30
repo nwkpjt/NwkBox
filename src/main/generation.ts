@@ -1,3 +1,6 @@
+import { webSearch } from '../core/webSearch'
+import { searchQueryLimit, validSearchEndpoint } from '../shared/search'
+import type { WebSource } from '../shared/types'
 import { randomUUID } from 'node:crypto'
 import { adapters, classifyError } from '../core'
 import { ProviderError } from '../core/errors'
@@ -137,7 +140,35 @@ export class Generation {
       messages,
       preview ? 'preview' : input.confirmVision,
     )
+    const endpoint = input.searchEndpoint
+    if (
+      endpoint !== undefined &&
+      (!validSearchEndpoint(endpoint) ||
+        endpoint !== state.settings.searchEndpoint ||
+        !user.text.trim() ||
+        user.text.trim().length > searchQueryLimit)
+    ) {
+      throw new ProviderError('search_config', '')
+    }
+    const search =
+      !preview && endpoint
+        ? async (signal: AbortSignal) => {
+            const sources = await webSearch(endpoint, user.text, signal)
+            signal.throwIfAborted()
+            const enriched = adapter.buildRequest(
+              provider,
+              model,
+              params,
+              messages,
+              input.confirmVision,
+              sources,
+            )
+            checkBudget(enriched)
+            return { body: enriched.body, sources }
+          }
+        : undefined
     return {
+      search,
       chat,
       user,
       retry,
@@ -149,13 +180,14 @@ export class Generation {
   start(input: Send) {
     this.assertIdle(input.chatId)
     if (this.pending.has(input.chatId)) throw new ProviderError('busy', 'Unsaved response')
-    const { chat, model, user, retry, request, provider } = this.prepare(input)
+    const { chat, model, user, retry, request, provider, search } = this.prepare(input)
     checkBudget(request)
     const credentials = this.secrets.get(this.db.secretId(provider.id))
     const message = {
       ...createMessage(chat.id, 'assistant', user.id),
       model: model.apiId,
       provider: provider.name,
+      ...(search && { sources: [] }),
     }
     const requestId = randomUUID()
     const controller = new AbortController()
@@ -176,7 +208,15 @@ export class Generation {
     this.running.set(requestId, { controller, chatId: chat.id })
     // Keep Stop available when switching chats before the first token.
     this.notify({ message, requestId })
-    void this.run({ message, requestId }, provider, credentials, request.body, controller, model.think)
+    void this.run(
+      { message, requestId },
+      provider,
+      credentials,
+      request.body,
+      controller,
+      model.think,
+      search,
+    )
     return { requestId, messageId: message.id }
   }
   private async run(
@@ -186,6 +226,7 @@ export class Generation {
     body: unknown,
     controller: AbortController,
     think: boolean,
+    search?: (signal: AbortSignal) => Promise<{ body: unknown; sources: WebSource[] }>,
   ) {
     const { message, requestId } = update
     let dirty = false
@@ -206,6 +247,14 @@ export class Generation {
       }
     }, 750)
     try {
+      if (search) {
+        const result = await search(controller.signal)
+        controller.signal.throwIfAborted()
+        body = result.body
+        message.sources = result.sources.map(({ title, url }) => ({ title, url }))
+        pendingWrite = true
+        this.notify(update)
+      }
       for await (const event of adapter.stream(provider, credentials, body, controller.signal, think)) {
         if (event.type === 'usage') {
           const { input, output, reasoning, cached, cost } = event

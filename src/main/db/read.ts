@@ -105,17 +105,24 @@ const ancestors = `
 
 type ReadMode = 'full' | 'timeline' | { leaf: string; preview: boolean }
 
-export function readMessages(db: DatabaseSync, chatId: string, mode: ReadMode = 'full'): Message[] {
+export function readMessages(
+  db: DatabaseSync,
+  chatId: string,
+  mode: ReadMode = 'full',
+  legacy = false,
+): Message[] {
   const context = typeof mode === 'object' ? mode : undefined
   // In SQLite, CROSS JOIN keeps path as the outer loop even for a short branch of a large chat.
   const source = context ? 'path CROSS JOIN messages m ON m.id=path.id' : 'messages m'
+  const links = !legacy && !context
   const history: Message[] = db
     .prepare(
       `
     ${context ? ancestors : ''}
-    SELECT m.*,p.text,p.reasoning,g.usage,g.error FROM ${source}
+    SELECT m.*,p.text,p.reasoning,g.usage,g.error${links ? ',w.links' : ''} FROM ${source}
     JOIN message_parts p ON p.message_id=m.id
     LEFT JOIN generation_runs g ON g.message_id=m.id
+    ${links ? 'LEFT JOIN web_sources w ON w.message_id=m.id' : ''}
     WHERE m.chat_id=:chat ${context ? '' : 'ORDER BY m.rowid'}
   `,
     )
@@ -133,6 +140,7 @@ export function readMessages(db: DatabaseSync, chatId: string, mode: ReadMode = 
       text: String(row.text),
       reasoning: String(row.reasoning),
       attachments: [],
+      ...(row.links ? { sources: JSON.parse(String(row.links)) } : {}),
       usage: row.usage ? JSON.parse(String(row.usage)) : undefined,
       error: row.error ? JSON.parse(String(row.error)) : undefined,
     }))

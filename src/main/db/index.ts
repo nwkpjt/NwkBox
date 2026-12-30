@@ -285,6 +285,12 @@ export class Store {
         this.db
           .prepare('INSERT OR REPLACE INTO generation_runs(message_id,usage,error) VALUES(?,?,?)')
           .run(message.id, JSON.stringify(message.usage) ?? null, JSON.stringify(message.error) ?? null)
+        // Replacing the run cascades to its old links in this same transaction.
+        if (message.sources) {
+          this.db
+            .prepare('INSERT INTO web_sources(message_id,links) VALUES(?,?)')
+            .run(message.id, JSON.stringify(message.sources))
+        }
       }
       this.db.prepare('DELETE FROM attachments WHERE message_id=?').run(message.id)
       for (const file of message.attachments) {

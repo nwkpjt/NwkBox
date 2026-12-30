@@ -1,3 +1,5 @@
+import { Sources } from './Web'
+import { Globe } from 'lucide-react'
 import { Brand } from './Brand'
 import { isValidElement, memo, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
@@ -237,6 +239,7 @@ export function Bubble({
   branch,
   edit,
   retry,
+  searchAgain,
   reload,
   busy,
 }: {
@@ -245,6 +248,7 @@ export function Bubble({
   branch: (m: Message) => void
   edit: () => void
   retry: () => void
+  searchAgain: () => void
   reload: () => void
   busy: boolean
 }) {
@@ -301,7 +305,41 @@ export function Bubble({
             ))}
           </div>
         )}
+        {!user &&
+          m.sources &&
+          (m.sources.length ? (
+            <Sources links={m.sources} />
+          ) : m.status === 'streaming' ? (
+            <span className="web-searching" data-testid="web-searching" role="status">
+              <Globe size={16} />
+              {t('Ищу в интернете…', 'Searching the web…')}
+            </span>
+          ) : null)}
         <Feedback error={m.error} />
+        {!user && m.sources && !busy && m.status !== 'streaming' && m.status !== 'completed' && (
+          <div className="row wrap">
+            <button className="web-searching" data-testid="web-retry" onClick={searchAgain}>
+              <Globe size={15} />
+              {t('Повторить с поиском', 'Retry with search')}
+            </button>
+            {!m.sources.length && (
+              <button
+                data-testid="web-skip"
+                onClick={() =>
+                  confirm(
+                    t(
+                      'Отправить исходный вопрос модели без поиска? Возможно списание.',
+                      'Send the original question without a web search? Charges may apply.',
+                    ),
+                    retry,
+                  )
+                }
+              >
+                {t('Без поиска', 'Without search')}
+              </button>
+            )}
+          </div>
+        )}
         {param && model && model.apiId === m.model && !model.disabled.includes(param) && (
           <button
             className="outline"
@@ -336,20 +374,30 @@ export function Bubble({
           </>
         )}
         <CopyText value={m.text} />
+        {!user && m.sources && m.status === 'completed' && (
+          <Icon label={t('Повторить с поиском','Retry with search')} disabled={busy} onClick={searchAgain}>
+            <Globe />
+          </Icon>
+        )}
         {user ? (
           <Icon label={t('Редактировать', 'Edit')} disabled={busy} onClick={edit}>
             <Pencil />
           </Icon>
         ) : (
           <Icon
-            label={t('Повторить', 'Retry')}
+            label={m.sources ? t('Повторить без поиска', 'Retry without search') : t('Повторить', 'Retry')}
             disabled={busy}
             onClick={() =>
               confirm(
-                t(
-                  'Повторить запрос? Возможно повторное списание.',
-                  'Retry request? Additional charges may apply.',
-                ),
+                m.sources
+                  ? t(
+                      'Повторить без поиска? Возможно повторное списание.',
+                      'Retry without search? Additional charges may apply.',
+                    )
+                  : t(
+                      'Повторить запрос? Возможно повторное списание.',
+                      'Retry request? Additional charges may apply.',
+                    ),
                 retry,
               )
             }

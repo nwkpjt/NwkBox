@@ -19,6 +19,7 @@ import { StackArt } from './StackArt'
 import { Dialog, Icon, Feedback, useT } from './ui'
 import { api, useWorkspace } from './workspace'
 import { useLeaveEditor } from './edits'
+import { WebButton, WebDialog } from './Web'
 import { Thinking } from './Thinking'
 import { Parameters } from './Models'
 
@@ -436,6 +437,8 @@ export function Conversation({
   const provider = state.providers.find((p) => p.id === model?.providerId)
   const preset = state.presets.find((p) => p.id === chat.presetId)
   const [panel, open] = useState<'params' | 'model' | 'template'>()
+  const [web, setWeb] = useState<{ endpoint: string; editId?: string }>()
+  const [webDialog, setWebDialog] = useState<{ retryId?: string; query?: string }>()
   const [loading, setLoading] = useState(!!chat.leaf)
   const [messages, setMessages] = useState<TimelineMessage[]>([])
   const [request, setRequest] = useState<string>()
@@ -496,7 +499,17 @@ export function Conversation({
     } else edit(message)
     input.current?.focus()
   }
-  const payload: Send = { chatId: chat.id, text: draft, attachments: files, editId: editing?.id }
+  const searchEndpoint =
+    web && web.editId === editing?.id && web.endpoint === state.settings.searchEndpoint
+      ? web.endpoint
+      : undefined
+  const payload: Send = {
+    searchEndpoint,
+    chatId: chat.id,
+    text: draft,
+    attachments: files,
+    editId: editing?.id,
+  }
   async function reload() {
     const seq = ++latest.current
     const result = await api.messages.timeline(chat.id)
@@ -614,6 +627,7 @@ export function Conversation({
     if (result.ok) {
       setRequest(result.value.requestId)
       if (!data.retryId) {
+        if (data.searchEndpoint) setWeb(undefined)
         if (data.editId) edit(undefined)
         else attach([])
       }
@@ -767,6 +781,7 @@ export function Conversation({
               busy={busy || extracting || !!editing}
               reload={reload}
               edit={() => beginEdit(m)}
+              searchAgain={() => setWebDialog({ retryId: m.id, query: byId.get(m.parentId!)?.text })}
               retry={() => send({ chatId: chat.id, text: '', attachments: [], retryId: m.id })}
             />
           )}
@@ -943,6 +958,11 @@ export function Conversation({
               >
                 <Paperclip />
               </Icon>
+              <WebButton
+                endpoint={searchEndpoint}
+                disabled={submitting}
+                toggle={() => (searchEndpoint ? setWeb(undefined) : setWebDialog({}))}
+              />
               <Thinking locked={submitting} />
               {extracting && (
                 <button
@@ -992,6 +1012,28 @@ export function Conversation({
         </div>
       </section>
       {panel === 'model' && <ModelPicker close={() => open(undefined)} />}
+      {webDialog && (
+        <WebDialog
+          close={() => setWebDialog(undefined)}
+          retry={!!webDialog.retryId}
+          query={webDialog.query}
+          enable={(endpoint) => {
+            setWebDialog(undefined)
+            if (webDialog.retryId)
+              void send({
+                chatId: chat.id,
+                text: '',
+                attachments: [],
+                retryId: webDialog.retryId,
+                searchEndpoint: endpoint,
+              })
+            else {
+              setWeb({ endpoint, editId: editing?.id })
+              requestAnimationFrame(() => input.current?.focus())
+            }
+          }}
+        />
+      )}
       {panel === 'params' && <RequestDrawer input={previewInput} close={() => open(undefined)} />}
       {panel === 'template' && preset && (
         <Template text={preset.template} apply={(s) => change(draft + s)} close={() => open(undefined)} />

@@ -103,7 +103,15 @@ export interface Problem {
   detail: string
   param?: string
 }
+export interface SourceLink {
+  title: string
+  url: string
+}
+export interface WebSource extends SourceLink {
+  snippet: string
+}
 export interface Message {
+  sources?: SourceLink[]
   id: string
   chatId: string
   parentId?: string
@@ -120,6 +128,7 @@ export interface Message {
   error?: Problem
 }
 export interface Settings {
+  searchEndpoint?: string
   lang: 'ru' | 'en'
   theme: 'light' | 'dark' | 'system'
   onboarded: boolean
@@ -142,6 +151,7 @@ export interface SearchHit {
   snippet: string
 }
 export interface Send {
+  searchEndpoint?: string
   chatId: string
   text: string
   attachments: Attachment[]

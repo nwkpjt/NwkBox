@@ -55,6 +55,12 @@ export const migrations = [
     INSERT INTO history_fts(rowid, text, chat_id, message_id)
       SELECT m.rowid, p.text, m.chat_id, m.id FROM messages m JOIN message_parts p ON p.message_id=m.id;
   `,
+  `
+    CREATE TABLE web_sources (
+      message_id TEXT PRIMARY KEY REFERENCES generation_runs(message_id) ON DELETE CASCADE,
+      links TEXT NOT NULL
+    ) STRICT;
+  `,
 ]
 
 export function migrate(db: DatabaseSync) {

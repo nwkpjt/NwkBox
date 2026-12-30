@@ -11,7 +11,7 @@ export interface Workspace {
   connected: Set<string>
   connection: (id: string, status: boolean) => void
   refresh: () => Promise<void>
-  settings: (patch: Partial<Settings>) => Promise<void>
+  settings: (patch: Partial<Settings>) => Promise<boolean>
   saveDraft: (text: string) => Promise<void>
   saveChat: (patch: Partial<Chat>) => Promise<boolean>
   newChat: (modelId?: string) => Promise<void>

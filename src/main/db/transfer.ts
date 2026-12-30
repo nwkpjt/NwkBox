@@ -143,6 +143,8 @@ export function markdown({ chat, messages }: Transcript) {
     const parts = ['## ' + message.role + ' · ' + message.createdAt]
     if (message.reasoning) parts.push(message.reasoning)
     parts.push(message.text)
+    if (message.sources?.length)
+      parts.push(message.sources.map(({ url }, i) => `[${i + 1}] <${new URL(url).href}>`).join('\n\n'))
     for (const file of message.attachments) {
       parts.push(file.dataUrl ? '![](' + file.dataUrl + ')' : file.name + '\n\n' + file.text)
     }
@@ -211,8 +213,9 @@ export function writeSnapshot(db: DatabaseSync, database: string, path: string) 
   })
 }
 
-function layout(db: DatabaseSync) {
-  return JSON.stringify(db.prepare('SELECT type,name,sql FROM sqlite_schema ORDER BY type,name').all())
+function layout(db: DatabaseSync, asV2 = false) {
+  const rows = db.prepare('SELECT type,name,sql,tbl_name FROM sqlite_schema ORDER BY type,name').all()
+  return JSON.stringify(asV2 ? rows.filter((row) => row.tbl_name !== 'web_sources') : rows)
 }
 
 // Copy validated application records only. Never replace the active database
@@ -223,9 +226,13 @@ export function readSnapshot(db: DatabaseSync, database: string, path: string) {
   const source = new DatabaseSync(path, { readOnly: true })
   try {
     source.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON; BEGIN;')
+    // Version 2 predates the optional links table. Compare against the exact old
+    // layout without ever running migration SQL on the supplied snapshot.
+    const version = source.prepare('PRAGMA user_version').get()?.user_version
+    const legacy = version === 2
     if (
-      source.prepare('PRAGMA user_version').get()?.user_version !== migrations.length ||
-      layout(source) !== layout(db) ||
+      (!legacy && version !== migrations.length) ||
+      layout(source) !== layout(db, legacy) ||
       source.prepare('PRAGMA quick_check').get()?.quick_check !== 'ok' ||
       source.prepare('PRAGMA foreign_key_check').get()
     ) {
@@ -237,7 +244,10 @@ export function readSnapshot(db: DatabaseSync, database: string, path: string) {
     const transcripts = validateTranscripts(
       state.chats.map((chat) => ({
         chat,
-        messages: z.array(messageSchema).max(messageLimit).parse(readMessages(source, chat.id)),
+        messages: z
+          .array(messageSchema)
+          .max(messageLimit)
+          .parse(readMessages(source, chat.id, 'full', legacy)),
       })),
     )
     return { state, transcripts }

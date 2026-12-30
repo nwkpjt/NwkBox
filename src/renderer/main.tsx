@@ -96,7 +96,9 @@ function App() {
   async function settings(patch: Partial<Settings>) {
     const merged = { ...latest.current!.settings, ...patch }
     update({ ...latest.current!, settings: merged })
-    if (!check(await api.settings.save(merged))) await refresh()
+    const saved = check(await api.settings.save(merged))
+    if (!saved) await refresh()
+    return saved
   }
   function draftStatus(id: string, failed: boolean) {
     const current = latest.current!

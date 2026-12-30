@@ -1,3 +1,4 @@
+import { validSearchEndpoint, validSourceUrl } from './search'
 import { z } from 'zod'
 import { safeParameter } from './parameters'
 
@@ -110,7 +111,17 @@ export const problemSchema = z.strictObject({
   param: z.string().max(512).optional(),
 })
 const attachments = z.array(attachmentSchema).max(8)
+const searchEndpoint = z.string().max(2048).refine(validSearchEndpoint).optional()
 export const messageSchema = z.strictObject({
+  sources: z
+    .array(
+      z.strictObject({
+        title: z.string().max(180),
+        url: z.string().max(2048).refine(validSourceUrl),
+      }),
+    )
+    .max(5)
+    .optional(),
   id,
   chatId: id,
   parentId: id.optional(),
@@ -136,6 +147,7 @@ export const messageSchema = z.strictObject({
   error: problemSchema.optional(),
 })
 export const settingsSchema = z.strictObject({
+  searchEndpoint,
   lang: z.enum(['ru', 'en']),
   theme: z.enum(['light', 'dark', 'system']),
   onboarded: z.boolean(),
@@ -165,6 +177,7 @@ const secret = z.strictObject({
   }),
 })
 const send = z.strictObject({
+  searchEndpoint,
   chatId: id,
   text: content,
   attachments,
