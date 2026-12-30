@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
 import {
   ArrowUp,
@@ -231,18 +231,26 @@ function RequestDrawer({ input, close }: { input: Send; close: () => void }) {
       clearTimeout(timer)
     }
   }, [input, model, params, valid])
+  // IPC can finish before React commits the result. Keep accepting Escape
+  // through that interval and consume the request only for this save.
+  useLayoutEffect(() => {
+    if (saving || !pendingSave.current) return
+    const { closeAfterSave } = pendingSave.current
+    pendingSave.current = null
+    if (closeAfterSave && saved) close()
+  }, [saving, saved, close])
   function requestClose() {
     if (pendingSave.current) pendingSave.current.closeAfterSave = true
     else leave(close)
   }
   async function apply(next: Params) {
+    // Keep the active button focusable for Escape while the write is in flight.
     if (pendingSave.current) return
-    const pending = { closeAfterSave: false }
-    pendingSave.current = pending
+    pendingSave.current = { closeAfterSave: false }
+    markSaved(false)
     setSaving(true)
     try {
       if (await saveChat({ params: next })) {
-        if (pending.closeAfterSave) return close()
         if (next !== params) {
           change(next)
           reset((n) => n + 1)
@@ -250,7 +258,6 @@ function RequestDrawer({ input, close }: { input: Send; close: () => void }) {
         markSaved(true)
       }
     } finally {
-      pendingSave.current = null
       setSaving(false)
     }
   }
@@ -354,13 +361,14 @@ function RequestDrawer({ input, close }: { input: Send; close: () => void }) {
                 ? t('Сохранено', 'Saved')
                 : ''}
         </small>
-        <button disabled={saving} onClick={() => leave(() => apply({}))}>
+        <button aria-disabled={saving} onClick={() => leave(() => apply({}))}>
           {t('Сбросить', 'Reset')}
         </button>
         <button
           data-testid="apply-params"
           className="primary"
-          disabled={!valid || saving}
+          disabled={!valid}
+          aria-disabled={!valid || saving}
           onClick={() => apply(params)}
         >
           {t('Применить', 'Apply')}

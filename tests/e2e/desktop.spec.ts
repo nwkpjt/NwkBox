@@ -345,6 +345,7 @@ test('desktop onboarding, streaming, persisted branches, IPC, files and recovery
   await id('params').click()
   await id('timeout').fill('1')
   await id('apply-params').click()
+  await expect(id('apply-params')).toBeFocused()
   await page.keyboard.press('Escape')
   await expect(id('apply-params')).toBeHidden()
   await id('composer').fill('timeout')
