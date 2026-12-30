@@ -12,13 +12,13 @@ export interface Workspace {
   connection: (id: string, status: boolean) => void
   refresh: () => Promise<void>
   settings: (patch: Partial<Settings>) => Promise<void>
-  saveChat: (patch: Partial<Chat>) => Promise<void>
+  saveChat: (patch: Partial<Chat>) => Promise<boolean>
   newChat: (modelId?: string) => Promise<void>
   openChat: (id: string, messageId?: string) => Promise<void>
   setup: (tab: Tab) => void
   check: <T>(result: Result<T>) => result is { ok: true; value: T }
   fail: (error: Problem) => void
-  confirm: (label: string, action: () => void) => void
+  confirm: (label: string, action: () => void, kind?: 'discard') => void
 }
 export const WorkspaceContext = createContext<Workspace | null>(null)
 export function useWorkspace() {

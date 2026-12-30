@@ -111,7 +111,9 @@ export function Dialog({
   useLayoutEffect(() => {
     const target = ref.current!
     target.showModal()
-    target.querySelector<HTMLInputElement>('.flow:has(> .choices) input[type="search"]')?.focus()
+    target
+      .querySelector<HTMLElement>('[data-initial-focus], .flow:has(> .choices) input[type="search"]')
+      ?.focus()
     return () => target.close()
   }, [])
   return (

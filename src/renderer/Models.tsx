@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState } from 'react'
 import { Check, Plus, RotateCcw, Star, Trash2 } from 'lucide-react'
+import { useEditorState } from './edits'
 import { Icon, useT } from './ui'
 import type { Params, Model, Preset } from '../shared/types'
 import type { Result } from '../shared/ipc-contract'
@@ -165,13 +166,14 @@ export function Parameters({
 }
 
 function useEditor<T extends Model | Preset>(initial: T | (() => T)) {
-  const t = useT()
-  const { check, refresh, confirm } = useWorkspace()
+  const { check, refresh } = useWorkspace()
   const [item, set] = useState<T>(initial)
   const [clean, setClean] = useState(item)
   const [valid, setValid] = useState(true)
   const [saved, mark] = useState(false)
   const [saving, busy] = useState(false)
+  const dirty = !valid || (item !== clean && JSON.stringify(item) !== JSON.stringify(clean))
+  const leave = useEditorState(dirty, saving)
   function replace(next: T) {
     set(next)
     setClean(next)
@@ -179,9 +181,7 @@ function useEditor<T extends Model | Preset>(initial: T | (() => T)) {
     mark(false)
   }
   function select(next: T) {
-    if (!valid || JSON.stringify(item) !== JSON.stringify(clean)) {
-      confirm(t('Отменить несохранённые изменения?', 'Discard unsaved changes?'), () => replace(next))
-    } else replace(next)
+    leave(() => replace(next))
   }
   async function save(value: T, write: (value: T) => Promise<Result<void>>) {
     busy(true)

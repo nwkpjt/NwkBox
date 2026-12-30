@@ -12,12 +12,15 @@ import {
 import { Dialog, useT } from './ui'
 import type { Transfer } from '../shared/ipc-contract'
 import { api, useWorkspace, type Tab } from './workspace'
+import { EditContext, useEditScope } from './edits'
 import { Models, Presets } from './Models'
 import { Providers, Appearance } from './Providers'
 
 export function Preferences({ tab, close }: { tab: Tab; close: () => void }) {
   const t = useT()
   const { state, setup, settings } = useWorkspace()
+  const scope = useEditScope()
+  const { status, leave } = scope
   const pages = [
     ['providers', Cable, t('Провайдеры', 'Providers')],
     ['models', Blocks, t('Модели', 'Models')],
@@ -29,7 +32,7 @@ export function Preferences({ tab, close }: { tab: Tab; close: () => void }) {
     ['about', Info, t('О программе', 'About')],
   ] as const
   return (
-    <Dialog title={t('Настройки', 'Settings')} style="preferences" close={close}>
+    <Dialog title={t('Настройки', 'Settings')} style="preferences" close={() => leave(close)}>
       <div className="split">
         <nav>
           {pages.map(([id, Icon, label]) => (
@@ -37,7 +40,11 @@ export function Preferences({ tab, close }: { tab: Tab; close: () => void }) {
               data-testid={'tab-' + id}
               key={id}
               className={tab === id ? 'selected' : ''}
-              onClick={() => setup(id)}
+              aria-current={id === tab ? 'page' : undefined}
+              disabled={status === 'saving' && tab !== id}
+              onClick={() => {
+                if (id !== tab) leave(() => setup(id))
+              }}
             >
               <Icon />
               {label}
@@ -45,10 +52,19 @@ export function Preferences({ tab, close }: { tab: Tab; close: () => void }) {
           ))}
         </nav>
         <section key={tab} className="flow">
-          <h2>{pages.find(([x]) => x === tab)?.[2]}</h2>
-          {tab === 'providers' && <Providers />}
-          {tab === 'models' && <Models />}
-          {tab === 'presets' && <Presets />}
+          <div className="row spread wrap">
+            <h2>{pages.find(([x]) => x === tab)?.[2]}</h2>
+            {status !== 'clean' && (
+              <small className="edit-status" role="status">
+                {status === 'saving' ? t('Сохранение…', 'Saving…') : t('Есть изменения', 'Unsaved changes')}
+              </small>
+            )}
+          </div>
+          <EditContext.Provider value={scope}>
+            {tab === 'providers' && <Providers />}
+            {tab === 'models' && <Models />}
+            {tab === 'presets' && <Presets />}
+          </EditContext.Provider>
           {tab === 'interface' && (
             <>
               <Appearance />

@@ -19,7 +19,7 @@ function App() {
   const latest = useRef<Snapshot>(undefined)
   const [tab, setup] = useState<Tab>()
   const [error, fail] = useState<Problem>()
-  const [ask, prompt] = useState<{ label: string; action: () => void }>()
+  const [ask, prompt] = useState<{ label: string; action: () => void; kind?: 'discard' }>()
   const [connected, connect] = useState(new Set<string>())
   const [collapsed, collapse] = useState(compact.matches)
   const [drafts, setDrafts] = useState<Record<string, ComposerDraft>>({})
@@ -73,10 +73,12 @@ function App() {
   async function saveChat(patch: Partial<Chat>) {
     const current = latest.current!
     const previous = current.chats.find((x) => x.id === chat?.id)
-    if (!previous) return
+    if (!previous) return false
     const next = { ...previous, ...patch }
     update({ ...current, chats: current.chats.map((x) => (x.id === next.id ? next : x)) })
-    if (!check(await api.chats.save(next))) await refresh()
+    if (check(await api.chats.save(next))) return true
+    await refresh()
+    return false
   }
   async function openChat(id: string, messageId?: string) {
     jump(messageId ? { id, messageId } : undefined)
@@ -192,7 +194,7 @@ function App() {
           setup,
           check,
           fail,
-          confirm: (label, action) => prompt({ label, action }),
+          confirm: (label, action, kind) => prompt({ label, action, kind }),
         }}
       >
         {!state.settings.onboarded ? (
@@ -250,17 +252,23 @@ function App() {
         )}
         {ask && (
           <Dialog title={ask.label} close={() => prompt(undefined)}>
-            <div className="row flow end">
-              <button onClick={() => prompt(undefined)}>{t('Отмена', 'Cancel')}</button>
+            <div className="row flow end wrap">
               <button
-                className="primary"
+                className={ask.kind === 'discard' ? 'primary' : undefined}
+                data-initial-focus
+                onClick={() => prompt(undefined)}
+              >
+                {ask.kind === 'discard' ? t('Продолжить правку', 'Keep editing') : t('Отмена', 'Cancel')}
+              </button>
+              <button
+                className={ask.kind === 'discard' ? 'danger' : 'primary'}
                 data-testid="confirm"
                 onClick={() => {
                   prompt(undefined)
                   ask.action()
                 }}
               >
-                {t('Подтвердить', 'Confirm')}
+                {ask.kind === 'discard' ? t('Не сохранять', 'Discard') : t('Подтвердить', 'Confirm')}
               </button>
             </div>
           </Dialog>

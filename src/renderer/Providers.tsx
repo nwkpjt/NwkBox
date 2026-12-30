@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import { ArrowRight, Check, PlugZap, Trash2 } from 'lucide-react'
 import type { Provider, SecretMode, Model, Problem } from '../shared/types'
 import type { SecretInput } from '../shared/ipc-contract'
+import { EditContext, useEditScope, useEditorState } from './edits'
 import { Brand, Blueprint, Feedback, useT } from './ui'
 import { api, useWorkspace } from './workspace'
 
@@ -40,6 +41,7 @@ export function Appearance() {
 export function Welcome() {
   const t = useT()
   const { settings } = useWorkspace()
+  const scope = useEditScope()
   const [step, setStep] = useState(false)
   return (
     <main className="welcome">
@@ -56,7 +58,9 @@ export function Welcome() {
             {step ? t('Подключение', 'Connection') : t('Добро пожаловать в NwkBox', 'Welcome to NwkBox')}
           </h1>
           {step ? (
-            <Providers onboarding />
+            <EditContext.Provider value={scope}>
+              <Providers onboarding />
+            </EditContext.Provider>
           ) : (
             <>
               <p>
@@ -73,8 +77,17 @@ export function Welcome() {
             </>
           )}
           <div className="row spread">
-            {step && <button onClick={() => setStep(false)}>{t('Назад', 'Back')}</button>}
-            <button className="subtle" data-testid="skip" onClick={() => settings({ onboarded: true })}>
+            {step && (
+              <button disabled={scope.status === 'saving'} onClick={() => scope.leave(() => setStep(false))}>
+                {t('Назад', 'Back')}
+              </button>
+            )}
+            <button
+              className="subtle"
+              data-testid="skip"
+              disabled={scope.status === 'saving'}
+              onClick={() => scope.leave(() => settings({ onboarded: true }))}
+            >
               {t('Пропустить настройку', 'Skip setup')}
             </button>
           </div>
@@ -120,6 +133,7 @@ export function blankModel(providerId: string, apiId = ''): Model {
 export function Providers({ onboarding = false }: { onboarding?: boolean }) {
   const t = useT()
   const { state } = useWorkspace()
+  const scope = useContext(EditContext)!
   const [id, select] = useState(state.providers[0]?.id ?? 'new')
   const [fresh, create] = useState(blankProvider)
   const [busy, setBusy] = useState(false)
@@ -133,8 +147,11 @@ export function Providers({ onboarding = false }: { onboarding?: boolean }) {
           value={id}
           disabled={busy}
           onChange={(e) => {
-            if (e.target.value === 'new') create(blankProvider())
-            select(e.target.value)
+            const value = e.target.value
+            scope.leave(() => {
+              if (value === 'new') create(blankProvider())
+              select(value)
+            })
           }}
         >
           {state.providers.map((p) => (
@@ -176,6 +193,7 @@ function ProviderEditor({
   const t = useT()
   const { state, check, refresh, confirm, connection, connected, newChat, settings } = useWorkspace()
   const [p, set] = useState(current)
+  const [clean, setClean] = useState(current)
   const [key, setKey] = useState('')
   const [headers, setHeaders] = useState('')
   const [password, setPassword] = useState('')
@@ -185,6 +203,10 @@ function ProviderEditor({
   const [manual, setManual] = useState('')
   const [selected, setSelected] = useState('')
   const [saved, setSaved] = useState(false)
+  const dirty =
+    !!(key || headers || password || manual.trim()) ||
+    (p !== clean && JSON.stringify(p) !== JSON.stringify(clean))
+  const leave = useEditorState(dirty, busy)
   const existing = state.secrets[p.id] ?? 'none'
   const models = state.models.filter((m) => m.providerId === p.id && !m.missing)
   const modelId = models.find((m) => m.id === selected)?.id ?? models[0]?.id
@@ -239,6 +261,7 @@ function ProviderEditor({
         setError(result.error)
         return
       }
+      setClean(p)
       setKey('')
       setHeaders('')
       setPassword('')
@@ -516,10 +539,12 @@ function ProviderEditor({
             className="primary"
             disabled={busy}
             data-testid="finish"
-            onClick={async () => {
-              await settings({ onboarded: true })
-              await newChat(modelId)
-            }}
+            onClick={() =>
+              leave(async () => {
+                await settings({ onboarded: true })
+                await newChat(modelId)
+              })
+            }
           >
             {t('Открыть чат', 'Open chat')}
             <ArrowRight />
