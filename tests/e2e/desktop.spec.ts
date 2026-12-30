@@ -162,8 +162,23 @@ test('desktop onboarding, streaming, persisted branches, IPC, files and recovery
   await id('base-url').fill('http://127.0.0.1:' + (server.address() as AddressInfo).port + '/v1')
   await id('connect').click()
   await expect(id('select-model')).toBeVisible()
+  // A normal visibility check after clicking misses a one-frame empty workspace.
+  const transition = await page.evaluateHandle(() => {
+    let flashed = false
+    const observer = new MutationObserver(() => {
+      flashed ||= !!document.querySelector('.start-workspace')
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
+    return () => {
+      observer.disconnect()
+      return flashed
+    }
+  })
   await id('finish').click()
   await expect(id('composer')).toBeVisible()
+  expect(await transition.evaluate((stop) => stop())).toBe(false)
+  await transition.dispose()
+  await expect(id('composer')).toBeFocused()
   expect(await page.evaluate(() => typeof window.require)).toBe('undefined')
   expect(await page.evaluate(async () => (await window.nwk.app.open('file:///etc/hosts')).ok)).toBe(false)
   await expect(id('thinking')).toContainText('Авто')

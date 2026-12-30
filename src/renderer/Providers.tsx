@@ -191,7 +191,7 @@ function ProviderEditor({
   select: (id: string) => void
 }) {
   const t = useT()
-  const { state, check, refresh, confirm, connection, connected, newChat, settings } = useWorkspace()
+  const { state, check, refresh, confirm, connection, connected, newChat } = useWorkspace()
   const [p, set] = useState(current)
   const [clean, setClean] = useState(current)
   const [key, setKey] = useState('')
@@ -539,12 +539,7 @@ function ProviderEditor({
             className="primary"
             disabled={busy}
             data-testid="finish"
-            onClick={() =>
-              leave(async () => {
-                await settings({ onboarded: true })
-                await newChat(modelId)
-              })
-            }
+            onClick={() => leave(() => newChat(modelId))}
           >
             {t('Открыть чат', 'Open chat')}
             <ArrowRight />

@@ -85,7 +85,9 @@ function App() {
   async function openChat(id: string, messageId?: string) {
     jump(messageId ? { id, messageId } : undefined)
     if (compact.matches) collapse(true)
-    await settings({ lastChat: id })
+    // Opening the first chat also completes setup. Commit both together so
+    // the empty workspace never appears while the settings write is pending.
+    await settings({ lastChat: id, onboarded: true })
     if (!messageId) requestAnimationFrame(() => document.getElementById('composer')?.focus())
   }
   async function newChat(modelId?: string) {
