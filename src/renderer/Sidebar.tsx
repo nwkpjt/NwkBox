@@ -6,12 +6,12 @@ import {
   Folder,
   FolderPlus,
   FolderOpen,
-  MessageSquare,
+  PencilLine,
   PanelLeftClose,
   Pin,
   Search,
   Settings2,
-  SquarePen,
+  Plus,
   Trash2,
   X,
 } from 'lucide-react'
@@ -101,7 +101,10 @@ export function Sidebar({ collapse }: { collapse: () => void }) {
         aria-current={chat?.id === c.id ? 'page' : undefined}
         onClick={() => openChat(c.id)}
       >
-        {c.pinned ? <Pin /> : <MessageSquare />}
+        {c.pinned && <Pin aria-label={t('Закреплено', 'Pinned')} />}
+        {c.id !== chat?.id && c.draft && (
+          <PencilLine className="draft-mark" aria-label={t('Черновик', 'Draft')} />
+        )}
         <span>{c.title}</span>
       </button>
       <Icon label={t('Меню чата', 'Chat menu')} onClick={() => setEdit(c)}>
@@ -162,7 +165,7 @@ export function Sidebar({ collapse }: { collapse: () => void }) {
           newChat()
         }}
       >
-        <SquarePen />
+        <Plus />
         {t('Новый чат', 'New chat')}
         <kbd>Ctrl N</kbd>
       </button>

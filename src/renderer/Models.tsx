@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState } from 'react'
 import { Check, Plus, RotateCcw, Star, Trash2 } from 'lucide-react'
+import { effortNames } from './effortNames'
 import { useEditorState } from './edits'
 import { Icon, useT } from './ui'
 import type { Params, Model, Preset } from '../shared/types'
@@ -20,11 +21,13 @@ export function Parameters({
   params,
   change,
   model,
+  inherited,
   onValidityChange,
 }: {
   params: Params
   change: (p: Params) => void
   model?: Model
+  inherited?: Params
   onValidityChange?: (valid: boolean) => void
 }) {
   const t = useT()
@@ -35,8 +38,31 @@ export function Parameters({
   })
   const caps = { ...model?.api, ...model?.manual }
   const auto = t('Авто', 'Auto')
+  const names = effortNames(t)
+  const effortLabel = t('Мышление', 'Reasoning effort')
+  const systemLabel = t('Системная инструкция', 'System prompt')
   const reason = t('Модель не поддерживает этот параметр', 'Model does not support this parameter')
   const patch = (p: Params) => change({ ...params, ...p })
+  function resetControl(field: keyof Params, label: string) {
+    if (params[field] === undefined && !(field === 'extra' && extra)) return null
+    return (
+      <Icon
+        className="icon reset-field"
+        label={t('Сбросить', 'Reset') + ' · ' + label}
+        onClick={(event) => {
+          const control = event.currentTarget.parentElement?.querySelector('input, textarea, select')
+          if (field === 'extra') {
+            setExtra('')
+            setExtraError(undefined)
+          }
+          patch({ [field]: undefined })
+          if (control instanceof HTMLElement) control.focus()
+        }}
+      >
+        <RotateCcw />
+      </Icon>
+    )
+  }
   const fields = [
     [
       'temperature',
@@ -62,70 +88,88 @@ export function Parameters({
     unavailable: noEffort,
     mismatch,
   } = thinking(model ?? { api: {}, manual: {}, disabled: [] }, params.effort)
+  const inheritedEffort = model && thinking(model, inherited?.effort).effort
   return (
-    <div className="stack">
-      <label>
-        {t('Системная инструкция', 'System prompt')}
-        <textarea
-          placeholder={auto}
-          rows={3}
-          maxLength={200000}
-          value={params.system ?? ''}
-          onChange={(e) => patch({ system: e.target.value || undefined })}
-        />
-      </label>
+    <div className="stack parameter-set">
+      <div className="parameter">
+        <label>
+          {systemLabel}
+          <textarea
+            placeholder={inherited?.system ? t('Из пресета или модели', 'From preset or model') : auto}
+            rows={3}
+            maxLength={200000}
+            value={params.system ?? ''}
+            onChange={(e) => patch({ system: e.target.value || undefined })}
+          />
+        </label>
+        {resetControl('system', systemLabel)}
+      </div>
       <div className="grid">
         {fields.map(([field, label, max, disabled]) => {
           const invalid = !numberInRange(field, params[field], max)
           return (
-            <label key={field} title={disabled ? reason : ''}>
-              {label}
-              <input
-                data-testid={field}
-                type="number"
-                aria-label={label}
-                aria-invalid={invalid}
-                min={field === 'maxTokens' ? 1 : 0}
-                max={max}
-                step={field === 'maxTokens' ? 1 : 'any'}
-                disabled={disabled && !invalid}
-                placeholder={auto}
-                value={displayNumber(params[field])}
-                onChange={(e) => patch({ [field]: readNumber(e.target) })}
-              />
-              {invalid && (
-                <small role="alert" className="danger">
-                  {field === 'maxTokens'
-                    ? t('Целое число от 1 до ', 'Whole number from 1 to ') + max
-                    : field === 'timeout'
-                      ? t('Больше 0 и до 86400 с', 'Greater than 0, up to 86400 s')
-                      : t('Введите число от 0 до ', 'Enter a number from 0 to ') + max}
-                </small>
-              )}
-            </label>
+            <div className="parameter" key={field}>
+              <label title={disabled ? reason : ''}>
+                {label}
+                <input
+                  data-testid={field}
+                  type="number"
+                  aria-label={label}
+                  aria-invalid={invalid}
+                  min={field === 'maxTokens' ? 1 : 0}
+                  max={max}
+                  step={field === 'maxTokens' ? 1 : 'any'}
+                  disabled={disabled && !invalid}
+                  placeholder={disabled ? t('Недоступно', 'Unavailable') : String(inherited?.[field] ?? auto)}
+                  value={displayNumber(params[field])}
+                  onChange={(e) => patch({ [field]: readNumber(e.target) })}
+                />
+                {invalid && (
+                  <small role="alert" className="danger">
+                    {field === 'maxTokens'
+                      ? t('Целое число от 1 до ', 'Whole number from 1 to ') + max
+                      : field === 'timeout'
+                        ? t('Больше 0 и до 86400 с', 'Greater than 0, up to 86400 s')
+                        : t('Введите число от 0 до ', 'Enter a number from 0 to ') + max}
+                  </small>
+                )}
+              </label>
+              {resetControl(field, label)}
+            </div>
           )
         })}
       </div>
-      <label title={noEffort ? reason : ''}>
-        {t('Уровень рассуждений', 'Reasoning effort')}
-        <select
-          data-testid="effort"
-          disabled={noEffort}
-          value={params.effort ?? ''}
-          onChange={(e) => patch({ effort: e.target.value || undefined })}
-        >
-          <option value="">{auto}</option>
-          {mismatch && (
-            <option disabled value={params.effort}>
-              {params.effort} · {t('Недоступно', 'Unavailable')}
+      <div className="parameter">
+        <label title={noEffort ? reason : ''}>
+          {effortLabel}
+          <select
+            data-testid="effort"
+            disabled={noEffort}
+            value={params.effort ?? ''}
+            onChange={(e) => patch({ effort: e.target.value || undefined })}
+          >
+            <option value="">
+              {noEffort
+                ? t('Недоступно', 'Unavailable')
+                : inheritedEffort
+                  ? t('По умолчанию', 'Default') + ' · ' + (names.get(inheritedEffort) ?? inheritedEffort)
+                  : auto}
             </option>
-          )}
-          {options.map((value) => (
-            <option key={value}>{value}</option>
-          ))}
-        </select>
-      </label>
-      <details>
+            {mismatch && (
+              <option disabled value={params.effort}>
+                {params.effort} · {t('Недоступно', 'Unavailable')}
+              </option>
+            )}
+            {options.map((value) => (
+              <option key={value} value={value}>
+                {names.get(value) ?? value}
+              </option>
+            ))}
+          </select>
+        </label>
+        {resetControl('effort', effortLabel)}
+      </div>
+      <details className="parameter">
         <summary>{t('Дополнительные параметры (JSON)', 'Additional parameters (JSON)')}</summary>
         <textarea
           rows={5}
@@ -143,6 +187,7 @@ export function Parameters({
             } else setExtraError(parsed.reason)
           }}
         />
+        {resetControl('extra', 'JSON')}
       </details>
       {extraError && (
         <small role="alert" className="danger">

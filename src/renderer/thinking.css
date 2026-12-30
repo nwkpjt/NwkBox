@@ -2,10 +2,7 @@
   anchor-name: --thinking;
   font-size: 13px;
   max-width: min(290px, 42vw);
-  border-radius: 24px;
-  padding: 7px 12px;
-  border: 1px solid var(--line);
-  background: var(--surface);
+  padding: 7px 9px;
 }
 .thinking > span {
   white-space: nowrap;
@@ -20,11 +17,9 @@
 }
 .composer .thinking.on {
   color: var(--on-active);
-  border-color: color-mix(in srgb, var(--accent) 40%, var(--surface));
-  background: var(--active);
 }
 .composer .thinking:hover:enabled {
-  border-color: var(--accent);
+  background: var(--sunken);
 }
 #thinking-menu {
   position: fixed;
@@ -39,7 +34,7 @@
   height: fit-content;
   scroll-padding-block: 10px;
   border: 1px solid var(--outline);
-  border-radius: 15px;
+  border-radius: 8px;
   box-shadow: var(--shadow);
   padding: 7px;
   color: var(--ink);
@@ -94,4 +89,15 @@
   .thinking .prefix {
     display: none;
   }
+}
+#thinking-menu header {
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 5px;
+  padding-bottom: 11px;
+}
+#thinking-menu kbd {
+  color: var(--sub);
+}
+#thinking-menu [aria-checked='true'] small {
+  color: inherit;
 }

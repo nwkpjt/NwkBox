@@ -1,6 +1,7 @@
 import { BrainCircuit, Check, ChevronDown } from 'lucide-react'
 import { useRef } from 'react'
 import { thinking } from '../shared/parameters'
+import { effortNames } from './effortNames'
 import { useT } from './ui'
 import { useWorkspace } from './workspace'
 import './thinking.css'
@@ -18,15 +19,7 @@ export function Thinking({ locked }: { locked: boolean }) {
   const requested = override ?? inherited
   const { disabled, unavailable, mismatch, unknown, options, effort } = thinking(model, requested)
   const title = t('Мышление', 'Thinking')
-  const names = new Map([
-    ['none', t('Без рассуждений', 'None')],
-    ['minimal', t('Минимальное', 'Minimal')],
-    ['low', t('Быстрое', 'Low')],
-    ['medium', t('Стандартное', 'Medium')],
-    ['high', t('Глубокое', 'High')],
-    ['xhigh', t('Углублённое', 'Extra high')],
-    ['max', t('Максимальное', 'Maximum')],
-  ])
+  const names = effortNames(t)
   function name(value?: string) {
     return value ? (names.get(value) ?? value) : t('Авто', 'Auto')
   }
@@ -132,7 +125,10 @@ export function Thinking({ locked }: { locked: boolean }) {
           items[index]?.focus()
         }}
       >
-        <header>{t('Уровень мышления', 'Reasoning effort')}</header>
+        <header className="row">
+          {t('Уровень мышления', 'Reasoning effort')}
+          <kbd>Ctrl ⇧ M</kbd>
+        </header>
         {mismatch && (
           <p>
             {t('Текущая модель не принимает уровень', 'The current model does not accept')} «{requested}».{' '}
@@ -162,7 +158,7 @@ export function Thinking({ locked }: { locked: boolean }) {
               onClick={() => choose(value)}
             >
               <span>{label}</span>
-              {value && names.has(value) && <small>{value}</small>}
+              {value && names.has(value) && label.toLowerCase() !== value && <small>{value}</small>}
               {selected && <Check aria-hidden />}
             </button>
           )

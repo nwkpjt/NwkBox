@@ -9,6 +9,7 @@ import { api, WorkspaceContext, type Tab } from './workspace'
 import { Locale, Brand, Dialog, Feedback, Icon, type Translate } from './ui'
 import { Welcome } from './Providers'
 import { Preferences } from './Settings'
+import { StackArt } from './StackArt'
 import { Sidebar } from './Sidebar'
 import { Conversation, type ComposerDraft } from './Conversation'
 
@@ -230,8 +231,8 @@ function App() {
                   target={target?.id === chat.id ? target : undefined}
                 />
               ) : (
-                <div className="center">
-                  <Brand size={44} />
+                <div className="center start-workspace">
+                  <StackArt />
                   <h1>{t('Начните разговор', 'Start a conversation')}</h1>
                   {state.models.length ? (
                     <button className="primary" onClick={() => newChat()}>

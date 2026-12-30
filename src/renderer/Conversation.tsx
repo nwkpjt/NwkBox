@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
 import {
   ArrowUp,
+  ArrowUpRight,
   Check,
   ChevronDown,
   FilePenLine,
@@ -14,7 +15,8 @@ import {
 import type { TimelineMessage, Update } from '../shared/ipc-contract'
 import type { Model, Message, Preview, Problem, Attachment, Send, Params } from '../shared/types'
 import { Bubble, FileChip } from './Transcript'
-import { Brand, Dialog, Icon, Feedback, useT } from './ui'
+import { StackArt } from './StackArt'
+import { Dialog, Icon, Feedback, useT } from './ui'
 import { api, useWorkspace } from './workspace'
 import { useLeaveEditor } from './edits'
 import { Thinking } from './Thinking'
@@ -202,7 +204,14 @@ function ContextBudget({ preview }: { preview: Estimate }) {
   )
 }
 function RequestDrawer({ input, close }: { input: Send; close: () => void }) {
-  const { chat, model, setup, saveChat } = useWorkspace()
+  const { chat, model, state, setup, saveChat } = useWorkspace()
+  const preset = state.presets.find((item) => item.id === chat?.presetId)
+  const provider = state.providers.find((item) => item.id === model?.providerId)
+  const inherited = {
+    ...model?.params,
+    ...preset?.params,
+    timeout: preset?.params.timeout ?? model?.params.timeout ?? provider?.firstTimeout,
+  }
   const t = useT()
   const [valid, setValid] = useState(true)
   const [params, change] = useState<Params>(chat!.params)
@@ -264,6 +273,21 @@ function RequestDrawer({ input, close }: { input: Send; close: () => void }) {
   return (
     <Dialog title={t('Параметры чата', 'Chat parameters')} close={requestClose} style="drawer">
       <div className="flow">
+        <div className="row spread wrap drawer-model">
+          <strong>{model?.name || model?.apiId || t('Без модели', 'No model')}</strong>
+          <button
+            className="model-link"
+            disabled={saving}
+            onClick={() =>
+              leave(() => {
+                close()
+                setup('models')
+              })
+            }
+          >
+            {t('Возможности модели', 'Model capabilities')} <ArrowUpRight />
+          </button>
+        </div>
         {model && (
           <div className="preview-summary" aria-busy={valid && updating}>
             {preview && <ContextBudget preview={preview} />}
@@ -278,28 +302,19 @@ function RequestDrawer({ input, close }: { input: Send; close: () => void }) {
             )}
           </div>
         )}
-        <button
-          className="outline"
-          disabled={saving}
-          onClick={() =>
-            leave(() => {
-              close()
-              setup('models')
-            })
-          }
-        >
-          {t('Возможности модели', 'Model capabilities')}
-        </button>
-        <small>
+        <small className="inherit-note">
           {t(
-            'Пустые поля наследуют настройки пресета и модели.',
-            'Empty fields inherit preset and model settings.',
+            'Пустые поля используют настройки модели и провайдера.',
+            'Empty fields use model and provider defaults.',
           )}
+          {preset &&
+            ' ' + t('Приоритет у пресета', 'Preset overrides apply first') + ' «' + preset.name + '».'}
         </small>
         <fieldset className="request-fields" disabled={saving}>
           <Parameters
             key={version}
             params={params}
+            inherited={inherited}
             onValidityChange={setValid}
             change={(next) => {
               markSaved(false)
@@ -601,7 +616,17 @@ export function Conversation({
       if (seq === extraction.current) extract(false)
     }
   }
-  const over = preview?.limit && preview.estimate + preview.output > preview.limit
+  const total = preview ? preview.estimate + preview.output : undefined
+  const over = preview?.limit !== undefined && total !== undefined && total > preview.limit
+  const empty = !loading && !chain.length
+  const context = t('Контекст', 'Context')
+  const count =
+    total === undefined
+      ? ''
+      : '≈ ' +
+        total.toLocaleString(t('ru-RU', 'en-US')) +
+        (preview?.limit ? ' / ' + preview.limit.toLocaleString(t('ru-RU', 'en-US')) : '')
+  const paramsLabel = t('Параметры чата', 'Chat parameters')
   return (
     <>
       <header className="topbar">
@@ -647,15 +672,22 @@ export function Conversation({
             <option value="add">{t('Настроить…', 'Manage…')}</option>
           </select>
           <button
-            className={over ? 'danger' : 'counter'}
+            data-testid="params"
+            className={'context-control' + (over ? ' danger' : '')}
             onClick={() => open('params')}
-            title={t('Контекст, токены', 'Context, tokens')}
+            title={paramsLabel + (count ? ' · ' + context + ' ' + count : '')}
+            aria-label={paramsLabel}
+            aria-description={count ? context + ' ' + count : undefined}
           >
-            {preview ? '≈ ' + (preview.estimate + preview.output) + ' / ' + (preview.limit ?? '?') : '—'}
-          </button>
-          <Icon label={t('Параметры', 'Parameters')} data-testid="params" onClick={() => open('params')}>
+            <span className="readout">
+              <span>{count ? context : t('Параметры', 'Parameters')}</span>
+              {count && <span className="counter">{count}</span>}
+              {preview?.limit && total !== undefined && (
+                <meter aria-hidden value={Math.min(preview.limit, total)} max={preview.limit} />
+              )}
+            </span>
             <SlidersHorizontal />
-          </Icon>
+          </button>
         </div>
       </header>
       {loading ? (
@@ -688,25 +720,25 @@ export function Conversation({
             />
           )}
         />
-      ) : (
-        <div className="center empty-chat">
-          <Brand size={50} />
-          <h1>
-            {model ? t('С чего начнём?', 'Where should we start?') : t('Выберите модель', 'Choose a model')}
-          </h1>
-          {!model && (
-            <button
-              className="outline"
-              onClick={() => (state.models.length ? open('model') : setup('providers'))}
-            >
-              {state.models.length
-                ? t('Список моделей', 'Browse models')
-                : t('Подключить провайдера', 'Connect provider')}
-            </button>
-          )}
-        </div>
-      )}
-      <section className="compose-wrap">
+      ) : null}
+      <section className={'compose-wrap' + (empty ? ' starting' : '')}>
+        {empty && (
+          <div className="empty-chat">
+            <StackArt />
+            <h1>{model ? t('С чего начнём?', 'Where should we start?') : t('Новый чат', 'New chat')}</h1>
+            {!model && (
+              <button
+                className="primary"
+                onClick={() => (state.models.length ? open('model') : setup('providers'))}
+              >
+                {state.models.length
+                  ? t('Выбрать модель', 'Choose a model')
+                  : t('Подключить провайдера', 'Connect provider')}
+                <ArrowUpRight />
+              </button>
+            )}
+          </div>
+        )}
         {pending && (
           <div role="alert" className="error row spread wrap">
             <span>
@@ -737,9 +769,16 @@ export function Conversation({
         )}
         <div
           className="composer"
-          onDragOver={(e) => e.preventDefault()}
+          onDragOver={(e) => {
+            e.preventDefault()
+            if (e.dataTransfer.types.includes('Files')) e.currentTarget.dataset.drop = 'true'
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) delete e.currentTarget.dataset.drop
+          }}
           onDrop={(e) => {
             e.preventDefault()
+            delete e.currentTarget.dataset.drop
             addFiles(e.dataTransfer.files)
           }}
         >
@@ -822,6 +861,7 @@ export function Conversation({
                 }}
               />
               <Icon
+                className="attach-action"
                 label={t(
                   'Прикрепить файлы · до 8 по 10 МБ, 24 Мп, 200 000 знаков',
                   'Attach files · up to 8 × 10 MiB, 24 MP, 200,000 characters',
@@ -830,6 +870,7 @@ export function Conversation({
                 onClick={() => file.current?.click()}
               >
                 <Paperclip />
+                <span>{t('Файл', 'File')}</span>
               </Icon>
               <Thinking locked={submitting} />
               {extracting && (
@@ -877,6 +918,14 @@ export function Conversation({
             </div>
           </div>
         </div>
+        {empty && (
+          <div className="compose-hints">
+            <span>{t('Перетащите файлы в поле сообщения', 'Drop files into the message field')}</span>
+            <span>
+              <kbd>Shift + Enter</kbd> {t('новая строка', 'new line')}
+            </span>
+          </div>
+        )}
       </section>
       {panel === 'model' && <ModelPicker close={() => open(undefined)} />}
       {panel === 'params' && <RequestDrawer input={previewInput} close={() => open(undefined)} />}
