@@ -57,6 +57,17 @@ export class Generation {
     this.db.putMessage(message)
     this.pending.delete(chatId)
   }
+  get pendingCount() {
+    return this.pending.size
+  }
+  saveAllPending() {
+    if (!this.pending.size) return
+    // Keep every in-memory answer and its retry button valid if any write or COMMIT fails.
+    this.db.transaction(() => {
+      for (const message of this.pending.values()) this.db.putMessage(message)
+    })
+    this.pending.clear()
+  }
   discardPending(chatId?: string) {
     if (chatId === undefined) this.pending.clear()
     else this.pending.delete(chatId)

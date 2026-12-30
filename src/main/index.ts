@@ -48,8 +48,12 @@ app
       win.focus()
     })
     const entry = pathToFileURL(join(__dirname, 'renderer', 'index.html')).href
-    const stop = register(win, entry, db, secrets, portable)
-    app.on('before-quit', stop)
+    const { canClose, stop } = register(win, entry, db, secrets, portable)
+    win.on('close', (event) => {
+      if (!canClose()) event.preventDefault()
+    })
+    // app.quit() may be cancelled by the window. Keep other chats running if the user stays.
+    win.once('closed', stop)
     app.once('will-quit', () => db.close())
     win.once('ready-to-show', () => win.show())
     await win.loadURL(entry)

@@ -46,6 +46,46 @@ export function register(win: BrowserWindow, entry: string, db: Store, secrets: 
     for (const c of connecting.values()) c.abort()
     connecting.clear()
   }
+  function canClose() {
+    if (!gen.pendingCount) return true
+    let russian = true
+    try {
+      russian = db.state().settings.lang === 'ru'
+    } catch {
+      // Even if the profile is temporarily unreadable, the user must be able to stay and copy answers.
+    }
+    const choice = dialog.showMessageBoxSync(win, {
+      type: 'warning',
+      message: russian
+        ? `Несохранённые ответы (${gen.pendingCount})`
+        : `Unsaved answers (${gen.pendingCount})`,
+      detail: russian
+        ? 'При выходе без сохранения эти ответы будут потеряны. Можно остаться и скопировать текст.'
+        : 'These answers will be lost if you exit without saving. You can stay and copy the text.',
+      buttons: russian
+        ? ['Остаться', 'Сохранить и выйти', 'Выйти без сохранения']
+        : ['Stay', 'Save and exit', 'Exit without saving'],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    })
+    if (choice === 2) return true
+    if (choice !== 1) return false
+    try {
+      gen.saveAllPending()
+      return true
+    } catch {
+      dialog.showMessageBoxSync(win, {
+        type: 'error',
+        message: russian ? 'Не удалось сохранить ответы' : 'Could not save answers',
+        detail: russian
+          ? 'Скопируйте текст или проверьте место на диске и повторите сохранение.'
+          : 'Copy the text or check the available disk space and retry saving.',
+        buttons: ['OK'],
+      })
+      return false
+    }
+  }
   function confirm(ru: string, en: string, detail = '') {
     const russian = db.state().settings.lang === 'ru'
     return (
@@ -276,5 +316,5 @@ export function register(win: BrowserWindow, entry: string, db: Store, secrets: 
     })
   }
   for (const key of Object.keys(handlers) as (keyof Calls)[]) bind(key)
-  return stop
+  return { canClose, stop }
 }

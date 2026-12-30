@@ -137,3 +137,38 @@ it('accepts only identifiers for local save retries', () => {
   expect(parse.parse(input)).toEqual(input)
   expect(parse.safeParse({ ...input, text: 'replacement' }).success).toBe(false)
 })
+
+it('commits all pending answers together on exit and permits another local retry on failure', async () => {
+  const stream = vi
+    .spyOn(adapter, 'stream')
+    .mockImplementation(async function* (): AsyncGenerator<StreamEvent> {
+      yield { type: 'text_delta', text: 'Response' }
+    })
+  expect(gen.pendingCount).toBe(0)
+  gen.start(prompt)
+  await vi.waitFor(() => expect(finals).toHaveLength(1))
+  gen.start({ ...prompt, chatId: otherId })
+  await vi.waitFor(() => expect(finals).toHaveLength(2))
+  expect(gen.pendingCount).toBe(2)
+
+  // A failure on the second answer must roll back the first one too.
+  sql.exec(`
+    DROP TRIGGER reject_final;
+    CREATE TRIGGER reject_second BEFORE UPDATE OF status ON messages
+    WHEN NEW.chat_id = '${otherId}'
+    BEGIN SELECT RAISE(ABORT, 'second write failed'); END
+  `)
+  expect(() => gen.saveAllPending()).toThrow('second write failed')
+  expect(gen.pendingCount).toBe(2)
+  for (const id of [chatId, otherId]) {
+    expect(db.timeline(id).at(-1)).toMatchObject({ status: 'streaming', text: '' })
+    expect(gen.timeline(id).at(-1)).toMatchObject({ unsaved: true, text: 'Response' })
+  }
+
+  sql.exec('DROP TRIGGER reject_second')
+  gen.saveAllPending()
+  expect(gen.pendingCount).toBe(0)
+  expect(db.timeline(chatId).at(-1)).toEqual(finals[0])
+  expect(db.timeline(otherId).at(-1)).toEqual(finals[1])
+  expect(stream).toHaveBeenCalledTimes(2)
+})
