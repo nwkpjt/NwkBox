@@ -74,12 +74,15 @@ export function Thinking({ locked }: { locked: boolean }) {
         popover="auto"
         role="menu"
         aria-label={title}
-        onToggle={(e) => {
+        onBeforeToggle={(e) => {
           if (e.newState !== 'open') return
           search.current.prefix = ''
           const selected = e.currentTarget.querySelector<HTMLButtonElement>('[aria-checked=true]')
           const initial = selected ?? e.currentTarget.querySelector('button')
-          initial?.focus()
+          // Let the popover focus the current item synchronously. A delayed
+          // toggle handler can lose the first keystroke or undo navigation.
+          e.currentTarget.querySelector('button[autofocus]')?.removeAttribute('autofocus')
+          initial?.setAttribute('autofocus', '')
         }}
         onKeyDown={(e) => {
           if (e.key === 'Tab') {

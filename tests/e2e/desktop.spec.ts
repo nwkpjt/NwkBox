@@ -552,7 +552,12 @@ test('chat motion follows the OS preference and keeps keyboard and screen reader
   await expect(id('send')).toHaveAccessibleName('Send')
   await expect(id('send')).toHaveAttribute('aria-keyshortcuts', 'Enter Control+Enter')
   await expect(id('thinking')).toHaveAccessibleName('Thinking · Auto')
-  await id('thinking').click()
+  // The keyboard shortcut invokes click(). End may arrive before the async toggle event.
+  const immediateFocus = await id('thinking').evaluate((trigger: HTMLButtonElement) => {
+    trigger.click()
+    return document.activeElement?.getAttribute('aria-checked')
+  })
+  expect(immediateFocus).toBe('true')
   const menu = page.locator('#thinking-menu')
   await expect(menu).toHaveCSS('animation-name', 'reveal')
   await expect(page.getByRole('menuitemradio').first()).toBeFocused()
@@ -567,6 +572,8 @@ test('chat motion follows the OS preference and keeps keyboard and screen reader
   await page.keyboard.press('Escape')
   await expect(id('params')).toBeFocused()
   await page.keyboard.press('Control+Shift+m')
+  await expect(menu).toBeVisible()
+  await expect(page.getByRole('menuitemradio').first()).toBeFocused()
   await expect(menu).toHaveCSS('animation-name', 'none')
   await page.keyboard.press('End')
   await page.keyboard.press('Enter')
