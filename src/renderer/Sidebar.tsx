@@ -77,6 +77,7 @@ export function Sidebar({ collapse, hasDraft }: { collapse: () => void; hasDraft
   const history = useRef<HTMLDivElement>(null)
   const [archived, archive] = useState(false)
   const [edit, setEdit] = useState<Chat>()
+  const [saving, setSaving] = useState(false)
   const [folder, setFolder] = useState('')
   const [closed, fold] = useState<string[]>([])
   const chats = useMemo(
@@ -313,8 +314,13 @@ export function Sidebar({ collapse, hasDraft }: { collapse: () => void; hasDraft
         onPointerUp={() => settings({ sidebarWidth: width })}
       />
       {edit && (
-        <Dialog title={t('Настройки чата', 'Chat settings')} close={() => setEdit(undefined)}>
-          <div className="flow">
+        <Dialog
+          title={t('Настройки чата', 'Chat settings')}
+          close={() => {
+            if (!saving) setEdit(undefined)
+          }}
+        >
+          <div className="flow" inert={saving} aria-busy={saving}>
             <label>
               {t('Название', 'Name')}
               <input
@@ -364,13 +370,20 @@ export function Sidebar({ collapse, hasDraft }: { collapse: () => void; hasDraft
                 onClick={async () => {
                   const { title, pinned, archived, folderId } = edit
                   const current = state.chats.find((x) => x.id === edit.id)
-                  if (edit.id === chat?.id) await saveChat({ title, pinned, archived, folderId })
-                  else if (
-                    current &&
-                    check(await api.chats.save({ ...current, title, pinned, archived, folderId }))
-                  )
-                    await refresh()
-                  setEdit(undefined)
+                  if (!current || saving) return
+                  setSaving(true)
+                  try {
+                    const patch = { title, pinned, archived, folderId }
+                    if (edit.id === chat?.id) {
+                      if (!(await saveChat(patch))) return
+                    } else {
+                      if (!check(await api.chats.save({ ...current, ...patch }))) return
+                      await refresh()
+                    }
+                    setEdit(undefined)
+                  } finally {
+                    setSaving(false)
+                  }
                 }}
               >
                 {t('Сохранить', 'Save')}

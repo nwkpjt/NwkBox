@@ -213,8 +213,18 @@ function RequestDrawer({ input, close }: { input: Send; close: () => void }) {
     timeout: preset?.params.timeout ?? model?.params.timeout ?? provider?.firstTimeout,
   }
   const t = useT()
-  const [valid, setValid] = useState(true)
+  const [fieldsValid, setValid] = useState(true)
   const [params, change] = useState<Params>(chat!.params)
+  const limit = model?.manual.maxOutputTokens ?? model?.api.maxOutputTokens
+  const excessiveDefault = !!(
+    limit &&
+    inherited.maxTokens &&
+    inherited.maxTokens > limit &&
+    provider &&
+    !model?.disabled.includes(provider.maxField)
+  )
+  const outputConflict = excessiveDefault && params.maxTokens === undefined
+  const valid = fieldsValid && !outputConflict
   const [version, reset] = useState(0)
   const [showJson, setShowJson] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -222,7 +232,7 @@ function RequestDrawer({ input, close }: { input: Send; close: () => void }) {
   const [saved, markSaved] = useState(false)
   const [result, setResult] = useState<{ preview?: Preview; problem?: Problem }>()
   const [updating, setUpdating] = useState(true)
-  const dirty = !valid || JSON.stringify(params) !== JSON.stringify(chat!.params)
+  const dirty = !fieldsValid || JSON.stringify(params) !== JSON.stringify(chat!.params)
   const leave = useLeaveEditor(saving ? 'saving' : dirty ? 'dirty' : 'clean')
   const preview = valid ? result?.preview : undefined
   useEffect(() => {
@@ -315,6 +325,7 @@ function RequestDrawer({ input, close }: { input: Send; close: () => void }) {
             key={version}
             params={params}
             inherited={inherited}
+            outputConflict={outputConflict}
             onValidityChange={setValid}
             change={(next) => {
               markSaved(false)
@@ -376,7 +387,19 @@ function RequestDrawer({ input, close }: { input: Send; close: () => void }) {
                 ? t('Сохранено', 'Saved')
                 : ''}
         </small>
-        <button aria-disabled={saving} onClick={() => leave(() => apply({}))}>
+        <button
+          aria-disabled={saving}
+          onClick={() =>
+            leave(() => {
+              // Clearing all fields must not persist a known-invalid inherited limit.
+              if (excessiveDefault) {
+                markSaved(false)
+                change({})
+                reset((n) => n + 1)
+              } else void apply({})
+            })
+          }
+        >
           {t('Сбросить', 'Reset')}
         </button>
         <button
@@ -408,7 +431,7 @@ export function Conversation({
 }) {
   const t = useT()
   const workspace = useWorkspace()
-  const { model, state, check, refresh, saveChat, connected, setup, confirm } = workspace
+  const { model, state, check, refresh, saveChat, saveDraft, connected, setup, confirm } = workspace
   const chat = workspace.chat!
   const provider = state.providers.find((p) => p.id === model?.providerId)
   const preset = state.presets.find((p) => p.id === chat.presetId)
@@ -448,8 +471,9 @@ export function Conversation({
     else fail(result.error)
     submit(false)
   }
+  const [retryingDraft, setRetryingDraft] = useState(false)
   const draft = editing?.text ?? chat.draft
-  const change = (text: string) => (editing ? edit({ ...editing, text }) : saveChat({ draft: text }))
+  const change = (text: string) => (editing ? edit({ ...editing, text }) : saveDraft(text))
   const files = editing?.attachments ?? attachments
   function setFiles(next: Attachment[]) {
     if (editing)
@@ -549,19 +573,39 @@ export function Conversation({
       leaf = descendants.get(id)!
       descendants.delete(id)
     }
-    saveChat({ leaf: leaf.id })
+    return saveChat({ leaf: leaf.id })
   }
   const visited = useRef<typeof target>(undefined)
   useEffect(() => {
     if (!target || visited.current === target || !messages.length) return
     const index = chain.findIndex((x) => x.id === target.messageId)
     const match = messages.find((x) => x.id === target.messageId)
-    if (index === -1 && match && !busy) branch(match)
-    else if (index >= 0) {
+    if (index === -1 && match && !busy && !extracting) {
+      visited.current = target
+      const navigate = async () => {
+        submit(true)
+        try {
+          if (await branch(match)) {
+            if (editing) edit(undefined)
+            // Once the saved branch is visible, scroll to the matching ancestor.
+            visited.current = undefined
+          }
+        } finally {
+          submit(false)
+        }
+      }
+      if (editing) {
+        confirm(
+          t('Отменить правку и перейти в другую ветку?', 'Discard your edit and open another branch?'),
+          navigate,
+          'discard',
+        )
+      } else void navigate()
+    } else if (index >= 0) {
       visited.current = target
       timeline.current?.scrollToIndex({ index, align: 'center' })
     }
-  }, [target, messages, chat.leaf, busy])
+  }, [target, messages, chat.leaf, busy, extracting, editing])
   async function send(data: Send = payload) {
     if (busy || extracting || (!data.retryId && emptyDocument)) return
     submit(true)
@@ -744,6 +788,26 @@ export function Conversation({
                 <ArrowUpRight />
               </button>
             )}
+          </div>
+        )}
+        {state.unsavedDrafts.includes(chat.id) && (
+          <div role="alert" className="error row spread wrap">
+            <span>{t('Черновик пока только в памяти.', 'Draft is only in memory.')}</span>
+            <button
+              className="outline"
+              data-testid="retry-draft"
+              disabled={submitting || retryingDraft}
+              onClick={async () => {
+                setRetryingDraft(true)
+                try {
+                  await saveDraft(chat.draft)
+                } finally {
+                  setRetryingDraft(false)
+                }
+              }}
+            >
+              {t('Сохранить ещё раз', 'Retry save')}
+            </button>
           </div>
         )}
         {pending && (

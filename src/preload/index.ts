@@ -15,7 +15,12 @@ const bridge: Bridge = {
   },
   secrets: { unlock: method('secrets.unlock'), remove: method('secrets.remove') },
   models: { save: method('models.save'), remove: method('models.remove') },
-  chats: { save: method('chats.save'), remove: method('chats.remove'), search: method('chats.search') },
+  chats: {
+    draft: method('chats.draft'),
+    save: method('chats.save'),
+    remove: method('chats.remove'),
+    search: method('chats.search'),
+  },
   folders: { save: method('folders.save'), remove: method('folders.remove') },
   presets: { save: method('presets.save'), remove: method('presets.remove') },
   messages: {

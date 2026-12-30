@@ -188,6 +188,7 @@ const previewInput = send.extend({
 const ids = z.array(id).min(1).max(10000)
 const secretMode = z.enum(['session', 'os', 'vault', 'locked', 'none'])
 const snapshot = z.strictObject({
+  unsavedDrafts: z.array(id),
   providers: z.array(providerSchema),
   models: z.array(modelSchema),
   folders: z.array(folderSchema),
@@ -222,6 +223,7 @@ export const schemas = {
   'models.save': [modelSchema, empty],
   'models.remove': [id, empty],
   'chats.save': [chatSchema, empty],
+  'chats.draft': [z.strictObject({ id, text: content }), empty],
   'chats.remove': [id, empty],
   'chats.search': [
     z.string().max(512),

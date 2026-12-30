@@ -19,6 +19,7 @@ import type {
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: Problem }
 export type Snapshot = State & {
+  unsavedDrafts: string[]
   portable: boolean
   osAvailable: boolean
   secrets: Record<string, SecretMode | 'locked' | 'none'>
@@ -41,6 +42,7 @@ export interface Calls {
   'models.save': [Model, void]
   'models.remove': [string, void]
   'chats.save': [Chat, void]
+  'chats.draft': [{ id: string; text: string }, void]
   'chats.remove': [string, void]
   'chats.search': [string, SearchHit[]]
   'folders.save': [Folder, void]

@@ -25,6 +25,7 @@ function App() {
   const [ask, prompt] = useState<{ label: string; action: () => void; kind?: 'discard' }>()
   const [connected, connect] = useState(new Set<string>())
   const [collapsed, collapse] = useState(compact.matches)
+  const writing = useRef(new Map<string, { text: string }>())
   const [drafts, setDrafts] = useState<Record<string, ComposerDraft>>({})
   const [requests, setRequests] = useState<Record<string, Update>>({})
   const [target, jump] = useState<{ id: string; messageId: string }>()
@@ -40,7 +41,11 @@ function App() {
     document.documentElement.lang = snapshot.settings.lang
   }
   useEffect(() => {
-    const adapt = () => collapse(compact.matches)
+    const adapt = () => {
+      // A chat settings dialog belongs to Sidebar. Do not unmount an open form.
+      if (compact.matches && document.querySelector('.sidebar dialog[open]')) return
+      collapse(compact.matches)
+    }
     adapt()
     compact.addEventListener('change', adapt)
     return () => compact.removeEventListener('change', adapt)
@@ -48,7 +53,14 @@ function App() {
   async function refresh() {
     const result = await api.app.state()
     if (check(result)) {
-      update(result.value)
+      const snapshot = result.value
+      update({
+        ...snapshot,
+        chats: snapshot.chats.map((chat) => {
+          const pending = writing.current.get(chat.id)
+          return pending ? { ...chat, draft: pending.text } : chat
+        }),
+      })
       const ids = new Set(result.value.chats.map((chat) => chat.id))
       setDrafts((old) => Object.fromEntries(Object.entries(old).filter(([id]) => ids.has(id))))
     }
@@ -73,13 +85,37 @@ function App() {
     update({ ...latest.current!, settings: merged })
     if (!check(await api.settings.save(merged))) await refresh()
   }
+  function draftStatus(id: string, failed: boolean) {
+    const current = latest.current!
+    if (current.unsavedDrafts.includes(id) === failed) return
+    const unsavedDrafts = failed
+      ? [...current.unsavedDrafts, id]
+      : current.unsavedDrafts.filter((key) => key !== id)
+    update({ ...current, unsavedDrafts })
+  }
+  async function saveDraft(text: string) {
+    if (!chat) return
+    const { id } = chat
+    const current = latest.current!
+    const pending = { text }
+    writing.current.set(id, pending)
+    update({ ...current, chats: current.chats.map((c) => (c.id === id ? { ...c, draft: text } : c)) })
+    const result = await api.chats.draft({ id, text })
+    // Late acknowledgements cannot replace a newer keystroke, including a deletion.
+    if (writing.current.get(id) !== pending) return
+    writing.current.delete(id)
+    if (latest.current?.chats.some((c) => c.id === id)) draftStatus(id, !result.ok)
+  }
   async function saveChat(patch: Partial<Chat>) {
     const current = latest.current!
     const previous = current.chats.find((x) => x.id === chat?.id)
     if (!previous) return false
     const next = { ...previous, ...patch }
     update({ ...current, chats: current.chats.map((x) => (x.id === next.id ? next : x)) })
-    if (check(await api.chats.save(next))) return true
+    if (check(await api.chats.save(next))) {
+      if (!writing.current.has(next.id)) draftStatus(next.id, false)
+      return true
+    }
     await refresh()
     return false
   }
@@ -194,6 +230,7 @@ function App() {
           refresh,
           settings,
           saveChat,
+          saveDraft,
           newChat,
           openChat,
           setup,

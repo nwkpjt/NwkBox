@@ -982,20 +982,6 @@ test('closing with unsaved answers defaults to staying and allows a local retry 
     await id('composer').fill('Save on exit')
     await id('composer').press('Enter')
     await expect(id('retry-save')).toBeVisible()
-    async function tryClosing(choice: number) {
-      return app.evaluate(async ({ dialog, BrowserWindow }, choice) => {
-        const calls: { message: string; buttons?: string[]; cancelId?: number; defaultId?: number }[] = []
-        dialog.showMessageBoxSync = (...args: unknown[]) => {
-          const { message, buttons, cancelId, defaultId } = args.at(-1) as Electron.MessageBoxSyncOptions
-          calls.push({ message, buttons, cancelId, defaultId })
-          return choice
-        }
-        const win = BrowserWindow.getAllWindows()[0]
-        win.close()
-        await new Promise<void>((resolve) => setImmediate(resolve))
-        return calls
-      }, choice)
-    }
     const warning = {
       message: 'Unsaved answers (1)',
       buttons: ['Stay', 'Save and exit', 'Exit without saving'],
@@ -1018,5 +1004,189 @@ test('closing with unsaved answers defaults to staying and allows a local retry 
   await expect(id('assistant')).toContainText('Отчёт')
   await expect(id('retry-save')).toHaveCount(0)
   expect(requests).toHaveLength(1)
+  expect(pageErrors).toEqual([])
+})
+
+async function tryClosing(choice: number) {
+  return app.evaluate(async ({ dialog, BrowserWindow }, choice) => {
+    const calls: { message: string; buttons?: string[]; cancelId?: number; defaultId?: number }[] = []
+    dialog.showMessageBoxSync = (...args: unknown[]) => {
+      const { message, buttons, cancelId, defaultId } = args.at(-1) as Electron.MessageBoxSyncOptions
+      calls.push({ message, buttons, cancelId, defaultId })
+      return choice
+    }
+    const win = BrowserWindow.getAllWindows()[0]
+    win.close()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    return calls
+  }, choice)
+}
+
+test('draft write failures keep text across navigation, refresh, retry and safe exit', async () => {
+  await localChat()
+  const db = new DatabaseSync(join(root, 'nwkbox.sqlite'))
+  const block = () =>
+    db.exec(
+      "CREATE TRIGGER fail_draft BEFORE UPDATE OF draft ON chats BEGIN SELECT RAISE(ABORT,'disk full'); END",
+    )
+  try {
+    await id('composer').fill('saved')
+    await expect.poll(() => db.prepare('SELECT draft FROM chats').get()?.draft).toBe('saved')
+    block()
+    await id('composer').fill('new local text')
+    await expect(id('retry-draft')).toBeVisible()
+    await expect(id('composer')).toHaveValue('new local text')
+    await id('composer').fill('latest local text')
+    await id('new-chat').click()
+    await expect(id('composer')).toHaveValue('')
+    await page.locator('.chat-link:not(.selected) button[title]').first().click()
+    await expect(id('composer')).toHaveValue('latest local text')
+    await page.reload()
+    await expect(id('composer')).toHaveValue('latest local text')
+    await id('retry-draft').click()
+    await expect(id('retry-draft')).toBeEnabled()
+    expect(db.prepare("SELECT count(*) AS n FROM chats WHERE draft='saved'").get()?.n).toBe(1)
+    db.exec('DROP TRIGGER fail_draft')
+    await id('retry-draft').click()
+    await expect(id('retry-draft')).toBeHidden()
+    expect(db.prepare("SELECT count(*) AS n FROM chats WHERE draft='latest local text'").get()?.n).toBe(1)
+    block()
+    await id('composer').fill('saved at exit')
+    await expect(id('retry-draft')).toBeVisible()
+    expect(await tryClosing(0)).toMatchObject([{ message: 'Unsaved drafts (1)', defaultId: 0, cancelId: 0 }])
+    expect(await tryClosing(1)).toHaveLength(2)
+    await expect(id('composer')).toHaveValue('saved at exit')
+    db.exec('DROP TRIGGER fail_draft')
+  } finally {
+    db.close()
+  }
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBoxSync = () => 1
+  })
+  await app.close()
+  await launch()
+  await expect(id('composer')).toHaveValue('saved at exit')
+  await expect(id('retry-draft')).toBeHidden()
+  expect(requests).toHaveLength(0)
+  expect(pageErrors).toEqual([])
+})
+
+test('history search asks before abandoning an edit on another branch', async () => {
+  await localChat()
+  async function send(text: string) {
+    await id('composer').fill(text)
+    await id('send').click()
+    await expect(id('user').last()).toContainText(text)
+    await expect(id('assistant').last()).toContainText('Отчёт')
+    await expect(id('stop')).toBeHidden()
+  }
+  const edit = () => id('user').last().getByRole('button', { name: 'Edit', exact: true }).click()
+  await send('Oldbranch')
+  await edit()
+  await send('Currentbranch')
+  await send('followup')
+  await edit()
+  await id('composer').fill('revised followup')
+  await id('search').fill('Oldbranch')
+  const hit = page
+    .locator('.hit')
+    .filter({ has: page.locator('small') })
+    .first()
+  await hit.click()
+  await expect(id('confirm')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(id('composer')).toHaveValue('revised followup')
+  await expect(id('user').first()).toContainText('Currentbranch')
+  await send('revised followup')
+  expect(JSON.stringify(requests.at(-1)?.messages)).toContain('Currentbranch')
+  expect(JSON.stringify(requests.at(-1)?.messages)).not.toContain('Oldbranch')
+  await edit()
+  await id('composer').fill('discard this edit')
+  await hit.click()
+  await id('confirm').click()
+  await expect(id('user').first()).toContainText('Oldbranch')
+  await expect(id('composer')).toHaveValue('')
+  expect(requests).toHaveLength(4)
+  expect(pageErrors).toEqual([])
+})
+
+test('chat settings survive a failed write and compact window resize', async () => {
+  await localChat()
+  await page.getByRole('button', { name: 'Chat menu' }).click()
+  const form = page.getByRole('dialog', { name: 'Chat settings' })
+  await form.getByLabel('Name').fill('Updated title')
+  await form.getByLabel('Pin').check()
+  const db = new DatabaseSync(join(root, 'nwkbox.sqlite'))
+  try {
+    db.exec(
+      "CREATE TRIGGER fail_title BEFORE UPDATE OF title ON chats BEGIN SELECT RAISE(ABORT,'disk full'); END",
+    )
+    await form.getByRole('button', { name: 'Save' }).click()
+    await expect(page.getByRole('dialog', { name: 'Error' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(form).toBeVisible()
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(690, 540))
+    await page.waitForFunction(() => innerWidth < 760)
+    await expect(form.getByLabel('Name')).toHaveValue('Updated title')
+    await expect(form.getByLabel('Pin')).toBeChecked()
+    db.exec('DROP TRIGGER fail_title')
+    await form.getByRole('button', { name: 'Save' }).click()
+    await expect(form).toBeHidden()
+    expect(db.prepare('SELECT title,pinned FROM chats').get()).toMatchObject({
+      title: 'Updated title',
+      pinned: 1,
+    })
+  } finally {
+    db.close()
+  }
+  expect(pageErrors).toEqual([])
+})
+
+test('inherited output above the model limit requires an override unless the field is disabled', async () => {
+  await localChat()
+  async function configure(disabled: boolean) {
+    await page.evaluate(async (disabled) => {
+      const api = window.nwk
+      const state = await api.app.state()
+      if (!state.ok) throw Error('profile')
+      const model = state.value.models.find((m) => m.apiId === 'Atlas')!
+      const provider = state.value.providers.find((p) => p.id === model.providerId)!
+      const saved = await api.models.save({
+        ...model,
+        manual: { ...model.manual, maxOutputTokens: 1024 },
+        disabled: disabled ? [provider.maxField] : [],
+      })
+      if (!saved.ok) throw Error(saved.error.kind)
+      if (!disabled) {
+        const presetId = crypto.randomUUID()
+        const preset = await api.presets.save({
+          id: presetId,
+          name: 'Long',
+          description: '',
+          template: '',
+          params: { maxTokens: 4096 },
+        })
+        if (!preset.ok) throw Error(preset.error.kind)
+        const chat = await api.chats.save({ ...state.value.chats[0], presetId })
+        if (!chat.ok) throw Error(chat.error.kind)
+      }
+    }, disabled)
+    await page.reload()
+    await id('params').click()
+  }
+  await configure(false)
+  await expect(id('maxTokens')).toHaveAttribute('placeholder', '4096')
+  await expect(id('maxTokens')).toHaveAttribute('aria-invalid', 'true')
+  await expect(page.locator('.parameter').filter({ has: id('maxTokens') })).toContainText('1024')
+  await expect(id('apply-params')).toBeDisabled()
+  await id('maxTokens').fill('512')
+  await expect(id('budget')).toContainText('512')
+  await expect(id('apply-params')).toBeEnabled()
+  await page.getByRole('button', { name: 'Reset · Output tokens' }).click()
+  await expect(id('apply-params')).toBeDisabled()
+  await configure(true)
+  await expect(id('maxTokens')).toBeDisabled()
+  await expect(id('apply-params')).toBeEnabled()
+  expect(requests).toHaveLength(0)
   expect(pageErrors).toEqual([])
 })

@@ -158,7 +158,9 @@ it('commits all pending answers together on exit and permits another local retry
     WHEN NEW.chat_id = '${otherId}'
     BEGIN SELECT RAISE(ABORT, 'second write failed'); END
   `)
-  expect(() => gen.saveAllPending()).toThrow('second write failed')
+  const drafts = new Map([[chatId, 'still editing']])
+  expect(() => gen.saveAllPending(drafts)).toThrow('second write failed')
+  expect(db.state().chats.find((chat) => chat.id === chatId)?.draft).toBe('')
   expect(gen.pendingCount).toBe(2)
   for (const id of [chatId, otherId]) {
     expect(db.timeline(id).at(-1)).toMatchObject({ status: 'streaming', text: '' })
@@ -166,9 +168,26 @@ it('commits all pending answers together on exit and permits another local retry
   }
 
   sql.exec('DROP TRIGGER reject_second')
-  gen.saveAllPending()
+  gen.saveAllPending(drafts)
+  expect(db.state().chats.find((chat) => chat.id === chatId)?.draft).toBe('still editing')
   expect(gen.pendingCount).toBe(0)
   expect(db.timeline(chatId).at(-1)).toEqual(finals[0])
   expect(db.timeline(otherId).at(-1)).toEqual(finals[1])
   expect(stream).toHaveBeenCalledTimes(2)
+})
+
+it('updates only draft text and never recreates a removed chat on a late keystroke', () => {
+  const chat = db.state().chats.find((item) => item.id === chatId)!
+  const [schema] = schemas['chats.draft']
+  const input = { id: chatId, text: 'new text' }
+  expect(schema.parse(input)).toEqual(input)
+  expect(schema.safeParse({ ...input, leaf: randomUUID() }).success).toBe(false)
+  expect(schema.safeParse({ ...input, text: 'x'.repeat(1_000_001) }).success).toBe(false)
+  db.saveDraft(chatId, input.text)
+  expect(db.state().chats.find((item) => item.id === chatId)).toEqual({ ...chat, draft: input.text })
+  db.saveDraft(chatId, '')
+  expect(db.state().chats.find((item) => item.id === chatId)).toEqual(chat)
+  db.removeChat(chatId)
+  expect(() => db.saveDraft(chatId, 'stale')).toThrow('invalid_chat')
+  expect(db.state().chats.some((item) => item.id === chatId)).toBe(false)
 })

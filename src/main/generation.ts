@@ -64,10 +64,12 @@ export class Generation {
   get pendingCount() {
     return this.pending.size
   }
-  saveAllPending() {
-    if (!this.pending.size) return
-    // Keep every in-memory answer and its retry button valid if any write or COMMIT fails.
+  saveAllPending(drafts: ReadonlyMap<string, string> = new Map()) {
+    if (!this.pending.size && !drafts.size) return
+    // The close dialog promises to save everything. Only retire the in-memory
+    // copies after all answers and drafts have committed together.
     this.db.transaction(() => {
+      for (const [id, text] of drafts) this.db.saveDraft(id, text)
       for (const message of this.pending.values()) this.db.putMessage(message)
     })
     this.pending.clear()

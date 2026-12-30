@@ -162,6 +162,12 @@ export class Store {
     this.db.prepare('DELETE FROM presets WHERE id=?').run(id)
   }
 
+  // Typing must never write an old title, model or branch back to the chat.
+  saveDraft(id: string, text: string) {
+    const result = this.db.prepare('UPDATE chats SET draft=? WHERE id=?').run(text, id)
+    if (!result.changes) throw new Error('invalid_chat')
+  }
+
   saveChat(chat: Chat) {
     this.transaction(() => {
       const previous = this.db.prepare('SELECT title FROM chats WHERE id=?').get(chat.id)
@@ -189,7 +195,7 @@ export class Store {
           JSON.stringify(chat.params),
           chat.leaf ?? null,
         )
-      // Drafts are saved on each keystroke. Only a new or renamed chat changes the title index.
+      // Only a new or renamed chat changes the title index.
       if (previous?.title === chat.title) return
       // Negative row IDs belong to chat titles, positive ones to messages.
       this.db

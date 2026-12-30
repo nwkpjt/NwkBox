@@ -22,11 +22,13 @@ export function Parameters({
   change,
   model,
   inherited,
+  outputConflict,
   onValidityChange,
 }: {
   params: Params
   change: (p: Params) => void
   model?: Model
+  outputConflict?: boolean
   inherited?: Params
   onValidityChange?: (valid: boolean) => void
 }) {
@@ -107,7 +109,8 @@ export function Parameters({
       </div>
       <div className="grid">
         {fields.map(([field, label, max, disabled]) => {
-          const invalid = !numberInRange(field, params[field], max)
+          const inheritedError = field === 'maxTokens' && outputConflict
+          const invalid = inheritedError || !numberInRange(field, params[field], max)
           return (
             <div className="parameter" key={field}>
               <label title={disabled ? reason : ''}>
@@ -127,11 +130,16 @@ export function Parameters({
                 />
                 {invalid && (
                   <small role="alert" className="danger">
-                    {field === 'maxTokens'
-                      ? t('Целое число от 1 до ', 'Whole number from 1 to ') + max
-                      : field === 'timeout'
-                        ? t('Больше 0 и до 86400 с', 'Greater than 0, up to 86400 s')
-                        : t('Введите число от 0 до ', 'Enter a number from 0 to ') + max}
+                    {inheritedError
+                      ? t(
+                          'Унаследованный лимит слишком высок. Укажите не больше ',
+                          'Inherited limit is too high. Enter at most ',
+                        ) + max
+                      : field === 'maxTokens'
+                        ? t('Целое число от 1 до ', 'Whole number from 1 to ') + max
+                        : field === 'timeout'
+                          ? t('Больше 0 и до 86400 с', 'Greater than 0, up to 86400 s')
+                          : t('Введите число от 0 до ', 'Enter a number from 0 to ') + max}
                   </small>
                 )}
               </label>

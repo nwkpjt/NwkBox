@@ -39,6 +39,8 @@ export function register(win: BrowserWindow, entry: string, db: Store, secrets: 
     if (!contents.isDestroyed() && contents.getURL() === entry)
       contents.send('generation.event', { requestId, message: messageSchema.parse(message) })
   })
+  // Retain only failed text writes. Attachments remain scoped to the renderer.
+  const drafts = new Map<string, string>()
   const connecting = new Map<string, AbortController>()
   function stop() {
     cancelExtraction()
@@ -47,21 +49,24 @@ export function register(win: BrowserWindow, entry: string, db: Store, secrets: 
     connecting.clear()
   }
   function canClose() {
-    if (!gen.pendingCount) return true
+    if (!gen.pendingCount && !drafts.size) return true
     let russian = true
     try {
       russian = db.state().settings.lang === 'ru'
     } catch {
       // Even if the profile is temporarily unreadable, the user must be able to stay and copy answers.
     }
+    const warnings = []
+    if (gen.pendingCount)
+      warnings.push((russian ? 'Несохранённые ответы' : 'Unsaved answers') + ' (' + gen.pendingCount + ')')
+    if (drafts.size)
+      warnings.push((russian ? 'Несохранённые черновики' : 'Unsaved drafts') + ' (' + drafts.size + ')')
     const choice = dialog.showMessageBoxSync(win, {
       type: 'warning',
-      message: russian
-        ? `Несохранённые ответы (${gen.pendingCount})`
-        : `Unsaved answers (${gen.pendingCount})`,
+      message: warnings.join(' · '),
       detail: russian
-        ? 'При выходе без сохранения эти ответы будут потеряны. Можно остаться и скопировать текст.'
-        : 'These answers will be lost if you exit without saving. You can stay and copy the text.',
+        ? 'При выходе без сохранения изменения будут потеряны. Можно остаться и скопировать текст.'
+        : 'Unsaved changes will be lost if you exit. You can stay and copy the text.',
       buttons: russian
         ? ['Остаться', 'Сохранить и выйти', 'Выйти без сохранения']
         : ['Stay', 'Save and exit', 'Exit without saving'],
@@ -72,12 +77,19 @@ export function register(win: BrowserWindow, entry: string, db: Store, secrets: 
     if (choice === 2) return true
     if (choice !== 1) return false
     try {
-      gen.saveAllPending()
+      gen.saveAllPending(drafts)
+      drafts.clear()
       return true
     } catch {
       dialog.showMessageBoxSync(win, {
         type: 'error',
-        message: russian ? 'Не удалось сохранить ответы' : 'Could not save answers',
+        message: drafts.size
+          ? russian
+            ? 'Не удалось сохранить изменения'
+            : 'Could not save changes'
+          : russian
+            ? 'Не удалось сохранить ответы'
+            : 'Could not save answers',
         detail: russian
           ? 'Скопируйте текст или проверьте место на диске и повторите сохранение.'
           : 'Copy the text or check the available disk space and retry saving.',
@@ -118,12 +130,14 @@ export function register(win: BrowserWindow, entry: string, db: Store, secrets: 
   const handlers: Handlers = {
     'app.state': () => {
       const state = db.state()
+      for (const chat of state.chats) chat.draft = drafts.get(chat.id) ?? chat.draft
       const statuses = Object.fromEntries(
         state.providers.map((p) => [p.id, secrets.status(db.secretId(p.id))]),
       )
       return {
         ...state,
         secrets: statuses,
+        unsavedDrafts: [...drafts.keys()],
         portable,
         osAvailable: secrets.osAvailable,
         version: app.getVersion(),
@@ -210,11 +224,26 @@ export function register(win: BrowserWindow, entry: string, db: Store, secrets: 
       db.saveModel({ ...input, api: previous?.apiId === input.apiId ? previous.api : {} })
     },
     'models.remove': (id) => db.removeModel(id),
-    'chats.save': (input) => db.saveChat(input),
+    'chats.save': (input) => {
+      const pending = drafts.get(input.id)
+      db.saveChat(pending === undefined ? input : { ...input, draft: pending })
+      drafts.delete(input.id)
+    },
+    'chats.draft': ({ id, text }) => {
+      try {
+        db.saveDraft(id, text)
+        drafts.delete(id)
+      } catch (error) {
+        // Ignore late writes to deleted chats. A failed update must not recreate one.
+        if (!(error instanceof Error && error.message === 'invalid_chat')) drafts.set(id, text)
+        throw error
+      }
+    },
     'chats.remove': (id) => {
       gen.assertIdle(id)
       db.removeChat(id)
       gen.discardPending(id)
+      drafts.delete(id)
     },
     'chats.search': (input) => db.search(input),
     'folders.save': (input) => db.saveFolder(input),
@@ -234,7 +263,9 @@ export function register(win: BrowserWindow, entry: string, db: Store, secrets: 
     'generation.preview': ({ chatParams, ...input }) => gen.prepare(input, true, chatParams).request,
     'generation.start': (input) => {
       checkFiles(input)
-      return gen.start(input)
+      const started = gen.start(input)
+      if (!input.editId && !input.retryId) drafts.delete(input.chatId)
+      return started
     },
     'generation.cancel': (id) => gen.cancel(id),
     'generation.savePending': ({ chatId, messageId }) => gen.savePending(chatId, messageId),
@@ -272,6 +303,7 @@ export function register(win: BrowserWindow, entry: string, db: Store, secrets: 
         return false
       db.restore(path)
       gen.discardPending()
+      drafts.clear()
       secrets.reset()
       return true
     },
@@ -280,6 +312,7 @@ export function register(win: BrowserWindow, entry: string, db: Store, secrets: 
       if (!confirm('Удалить все чаты и вложения?', 'Remove all chats and attachments?')) return false
       db.clearHistory()
       gen.discardPending()
+      drafts.clear()
       return true
     },
     'data.reset': () => {
@@ -287,6 +320,7 @@ export function register(win: BrowserWindow, entry: string, db: Store, secrets: 
       if (!confirm('Удалить все данные профиля и ключи?', 'Remove all profile data and keys?')) return false
       db.reset()
       gen.discardPending()
+      drafts.clear()
       secrets.reset()
       return true
     },
