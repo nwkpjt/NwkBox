@@ -1,0 +1,97 @@
+.composer .thinking {
+  anchor-name: --thinking;
+  font-size: 13px;
+  max-width: min(290px, 42vw);
+  border-radius: 24px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.thinking > span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.thinking svg:first-child {
+  color: var(--accent);
+}
+.thinking svg:last-child {
+  width: 14px;
+}
+.composer .thinking.on {
+  color: var(--on-active);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--surface));
+  background: var(--active);
+}
+.composer .thinking:hover:enabled {
+  border-color: var(--accent);
+}
+#thinking-menu {
+  position: fixed;
+  position-anchor: --thinking;
+  inset: auto;
+  position-area: top span-right;
+  align-self: end;
+  justify-self: start;
+  margin: 0 0 10px;
+  width: min(282px, calc(100% - 8px));
+  max-height: min(calc(100% - 22px), 490px);
+  height: fit-content;
+  scroll-padding-block: 10px;
+  border: 1px solid var(--outline);
+  border-radius: 15px;
+  box-shadow: var(--shadow);
+  padding: 7px;
+  color: var(--ink);
+  background: var(--raised);
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+#thinking-menu header {
+  font-size: 13px;
+  padding: 7px 10px;
+  font-weight: 780;
+}
+#thinking-menu p {
+  font-size: 12px;
+  padding: 0 10px 10px;
+}
+#thinking-menu button {
+  font-size: 14px;
+  width: 100%;
+  padding: 10px;
+  text-align: left;
+  white-space: normal;
+  justify-content: flex-start;
+}
+#thinking-menu button span {
+  margin-right: auto;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+#thinking-menu button[aria-checked='true'] {
+  background: var(--active);
+  color: var(--on-active);
+}
+#thinking-menu small {
+  font-family: monospace;
+}
+@media (height < 620px) {
+  #thinking-menu button {
+    padding-block: 6px;
+    min-height: 30px;
+  }
+}
+
+@media (width < 580px) {
+  .composer .thinking {
+    gap: 5px;
+    padding-inline: 8px;
+  }
+  .thinking .prefix {
+    display: none;
+  }
+}

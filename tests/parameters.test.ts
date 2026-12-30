@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { normalizeEfforts, numberInRange, parseExtra } from '../src/shared/parameters'
+import { thinking, normalizeEfforts, numberInRange, parseExtra } from '../src/shared/parameters'
 import { modelSchema } from '../src/shared/schemas'
 
 const params = modelSchema.shape.params
@@ -67,4 +67,15 @@ test('manual reasoning levels survive typing a trailing comma and clearing resto
   expect(manual.reasoningEfforts).toHaveLength(4)
   const cleared = normalizeEfforts({ reasoningEfforts: [' ', ''] })
   expect({ reasoningEfforts: ['medium'], ...cleared }).toEqual({ reasoningEfforts: ['medium'] })
+})
+
+test('an inherited custom level remains selectable when the next provider omits its list', () => {
+  const model = { manual: {}, api: {}, disabled: [] }
+  expect(thinking(model, 'research').options).toContain('research')
+  expect(thinking(model, 'low').options.filter((x) => x === 'low')).toHaveLength(1)
+  expect(thinking({ ...model, api: { reasoningEfforts: ['low'] } }, 'research')).toMatchObject({
+    options: ['low'],
+    mismatch: true,
+    effort: undefined,
+  })
 })

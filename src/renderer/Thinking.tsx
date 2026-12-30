@@ -3,12 +3,14 @@ import { useRef } from 'react'
 import { thinking } from '../shared/parameters'
 import { useT } from './ui'
 import { useWorkspace } from './workspace'
+import './thinking.css'
 
 export function Thinking({ locked }: { locked: boolean }) {
   const { chat, model, saveChat, state } = useWorkspace()
   const t = useT()
   const menu = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
+  const search = useRef({ prefix: '', time: 0 })
   if (!chat || !model) return null
   const override = chat.params.effort
   const preset = state.presets.find((p) => p.id === chat.presetId)?.params.effort
@@ -31,6 +33,7 @@ export function Thinking({ locked }: { locked: boolean }) {
   const reason = disabled
     ? t('Параметр отключён в настройках модели', 'Disabled in model settings')
     : t('Модель не поддерживает выбор уровня мышления', 'This model does not support reasoning effort')
+  const current = unavailable ? t('Недоступно', 'Unavailable') : name(effort)
   const source = preset ? t('Из пресета', 'From preset') : t('Из модели', 'From model')
   const inheritedMode = thinking(model, inherited).effort
   function choose(value: string) {
@@ -49,13 +52,14 @@ export function Thinking({ locked }: { locked: boolean }) {
         className={'thinking ' + (effort ? 'on' : '')}
         popoverTarget="thinking-menu"
         aria-haspopup="menu"
+        aria-label={title + ' · ' + current}
         disabled={locked || unavailable}
         title={
           unavailable
             ? reason
             : mismatch
               ? t('Уровень недоступен для этой модели', 'Level unavailable for this model')
-              : title + ' · Ctrl + Shift + M'
+              : title + ' · ' + current + ' · Ctrl + Shift + M'
         }
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -66,7 +70,8 @@ export function Thinking({ locked }: { locked: boolean }) {
       >
         <BrainCircuit aria-hidden />
         <span>
-          {title} · {unavailable ? t('Недоступно', 'Unavailable') : name(effort)}
+          <span className="prefix">{title} · </span>
+          {current}
           {mismatch && !unavailable ? ' *' : ''}
         </span>
         {!unavailable && <ChevronDown aria-hidden />}
@@ -78,8 +83,11 @@ export function Thinking({ locked }: { locked: boolean }) {
         role="menu"
         aria-label={title}
         onToggle={(e) => {
-          if (e.newState === 'open')
-            menu.current?.querySelector<HTMLButtonElement>('[aria-checked=true]')?.focus()
+          if (e.newState !== 'open') return
+          search.current.prefix = ''
+          const selected = e.currentTarget.querySelector<HTMLButtonElement>('[aria-checked=true]')
+          const initial = selected ?? e.currentTarget.querySelector('button')
+          initial?.focus()
         }}
         onKeyDown={(e) => {
           if (e.key === 'Tab') {
@@ -91,10 +99,30 @@ export function Thinking({ locked }: { locked: boolean }) {
             trigger.current?.focus()
             return
           }
-          if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
-          e.preventDefault()
+          if (e.nativeEvent.isComposing || e.ctrlKey || e.metaKey || e.altKey) return
           const items = Array.from(e.currentTarget.querySelectorAll('button'))
           const i = items.indexOf(document.activeElement as HTMLButtonElement)
+          if (e.key.length === 1 && e.key !== ' ') {
+            // Search both the localized label and the exact API name, without selecting on focus.
+            e.preventDefault()
+            const previous = search.current
+            const key = e.key.toLowerCase()
+            const prefix =
+              e.timeStamp - previous.time < 700 && previous.prefix !== key ? previous.prefix + key : key
+            search.current = { prefix, time: e.timeStamp }
+            const start = prefix.length === 1 ? i + 1 : Math.max(0, i)
+            for (let offset = 0; offset < items.length; offset++) {
+              const item = items[(start + offset) % items.length]
+              if ([item.textContent, item.dataset.effort].some((s) => s?.toLowerCase().startsWith(prefix))) {
+                item.focus()
+                break
+              }
+            }
+            return
+          }
+          if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
+          search.current.prefix = ''
+          e.preventDefault()
           const index =
             e.key === 'Home'
               ? 0
@@ -120,7 +148,8 @@ export function Thinking({ locked }: { locked: boolean }) {
           </p>
         )}
         {['', ...options].map((value) => {
-          const selected = (override && !mismatch ? override : '') === value
+          const selected = (override && !mismatch ? override : '') === value && !(mismatch && inheritedMode)
+          const label = value ? name(value) : inheritedMode ? source + ' · ' + name(inheritedMode) : name()
           return (
             <button
               key={value}
@@ -129,11 +158,10 @@ export function Thinking({ locked }: { locked: boolean }) {
               tabIndex={selected ? 0 : -1}
               aria-checked={selected}
               data-effort={value}
+              title={label}
               onClick={() => choose(value)}
             >
-              <span>
-                {value ? name(value) : inheritedMode ? source + ' · ' + name(inheritedMode) : name()}
-              </span>
+              <span>{label}</span>
               {value && names.has(value) && <small>{value}</small>}
               {selected && <Check aria-hidden />}
             </button>

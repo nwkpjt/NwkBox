@@ -79,7 +79,20 @@ export function thinking(model: Pick<Model, 'api' | 'manual' | 'disabled'>, requ
     unavailable,
     mismatch,
     unknown: !levels.length && caps.reasoning !== 'yes',
-    options: levels.length ? levels : ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+    options: levels.length
+      ? levels
+      : [
+          ...new Set([
+            'none',
+            'minimal',
+            'low',
+            'medium',
+            'high',
+            'xhigh',
+            'max',
+            ...(requested ? [requested] : []),
+          ]),
+        ],
     effort: unavailable || mismatch ? undefined : requested,
   }
 }

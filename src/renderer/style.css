@@ -1182,85 +1182,27 @@ dialog.drawer {
 .user .author svg {
   color: var(--sub);
 }
-.composer .thinking {
-  anchor-name: --thinking;
-  font-size: 13px;
-  max-width: min(290px, 42vw);
-  border-radius: 24px;
-  padding: 7px 12px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-}
-.thinking span {
-  text-overflow: ellipsis;
-  overflow: hidden;
-}
-.thinking svg:first-child {
+
+.edit-status,
+.drawer-actions small {
   color: var(--accent);
+  font-weight: 680;
 }
-.thinking svg:last-child {
-  width: 14px;
-}
-.composer .thinking.on {
-  color: var(--on-active);
-  border-color: color-mix(in srgb, var(--accent) 40%, var(--surface));
-  background: var(--active);
-}
-.composer .thinking:hover:enabled {
-  border-color: var(--accent);
-}
-#thinking-menu {
-  position: fixed;
-  position-anchor: --thinking;
-  inset: auto;
-  position-area: top span-right;
-  align-self: end;
-  justify-self: start;
-  margin: 0 0 10px;
-  width: 282px;
-  max-height: min(calc(100% - 22px), 490px);
-  height: fit-content;
-  scroll-padding-block: 10px;
-  border: 1px solid var(--outline);
-  border-radius: 15px;
-  box-shadow: var(--shadow);
-  padding: 7px;
-  color: var(--ink);
-  background: var(--raised);
-  overflow-wrap: anywhere;
-  overscroll-behavior: contain;
-}
-#thinking-menu header {
-  font-size: 13px;
-  padding: 7px 10px;
-  font-weight: 780;
-}
-#thinking-menu p {
-  font-size: 12px;
-  padding: 0 10px 10px;
-}
-#thinking-menu button {
-  font-size: 14px;
-  width: 100%;
-  padding: 10px;
-  text-align: left;
-  white-space: normal;
-  justify-content: flex-start;
-}
-#thinking-menu button span {
-  margin-right: auto;
+.request-fields {
+  border: 0;
+  padding: 0;
+  margin: 0;
   min-width: 0;
 }
-#thinking-menu button[aria-checked='true'] {
-  background: var(--active);
-  color: var(--on-active);
+.drawer > .flow {
+  flex: 1;
 }
-#thinking-menu small {
-  font-family: monospace;
+.drawer-actions {
+  border-top: 1px solid var(--line);
+  padding: 14px 22px;
+  background: var(--panel);
+  flex-shrink: 0;
 }
-@media (height < 620px) {
-  #thinking-menu button {
-    padding-block: 6px;
-    min-height: 30px;
-  }
+.preview-summary[aria-busy='true'] .budget {
+  opacity: 0.72;
 }
