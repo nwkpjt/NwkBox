@@ -56,6 +56,7 @@
     animation: slide-in 220ms var(--settle);
     --offset: 32px;
   }
+  .history-backdrop,
   dialog[open]::backdrop {
     animation: reveal 170ms ease-out;
   }

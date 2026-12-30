@@ -223,7 +223,10 @@ export function Sidebar({ collapse, hasDraft }: { collapse: () => void; hasDraft
                   aria-label={t('Имя папки', 'Folder name')}
                   value={folder.trimStart()}
                   onKeyDown={(e) => {
-                    if (e.key === 'Escape') setFolder('')
+                    if (e.key === 'Escape') {
+                      e.preventDefault()
+                      setFolder('')
+                    }
                   }}
                   onChange={(e) => setFolder(' ' + e.target.value)}
                 />

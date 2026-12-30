@@ -1,5 +1,6 @@
 import { Brand, BrandDefs } from './Brand'
 import { useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { PanelLeftOpen, PlugZap, SquarePen } from 'lucide-react'
 import '@fontsource-variable/manrope'
@@ -24,7 +25,18 @@ function App() {
   const [error, fail] = useState<Problem>()
   const [ask, prompt] = useState<{ label: string; action: () => void; kind?: 'discard' }>()
   const [connected, connect] = useState(new Set<string>())
+  const [narrow, setNarrow] = useState(compact.matches)
   const [collapsed, collapse] = useState(compact.matches)
+  const overlay = narrow && !collapsed
+  function showHistory() {
+    // Move focus in the same event as the shortcut, before another key can arrive.
+    flushSync(() => collapse(false))
+    document.getElementById('search')?.focus()
+  }
+  function hideHistory() {
+    flushSync(() => collapse(true))
+    document.querySelector<HTMLButtonElement>('.expand')?.focus()
+  }
   const writing = useRef(new Map<string, { text: string }>())
   const [drafts, setDrafts] = useState<Record<string, ComposerDraft>>({})
   const [requests, setRequests] = useState<Record<string, Update>>({})
@@ -42,6 +54,7 @@ function App() {
   }
   useEffect(() => {
     const adapt = () => {
+      setNarrow(compact.matches)
       // A chat settings dialog belongs to Sidebar. Do not unmount an open form.
       if (compact.matches && document.querySelector('.sidebar dialog[open]')) return
       collapse(compact.matches)
@@ -156,12 +169,20 @@ function App() {
     function shortcuts(e: KeyboardEvent) {
       if (
         !state?.settings.onboarded ||
-        document.querySelector('dialog[open]') ||
-        !(e.ctrlKey || e.metaKey) ||
-        (e.shiftKey && e.code !== 'KeyM') ||
-        e.altKey
+        e.isComposing ||
+        e.defaultPrevented ||
+        document.querySelector('dialog[open]')
       )
         return
+      if (overlay && e.key === 'Escape') {
+        e.preventDefault()
+        hideHistory()
+        return
+      }
+      if (!(e.ctrlKey || e.metaKey) || (e.shiftKey && e.code !== 'KeyM') || e.altKey) return
+      // The main view is inert behind compact history. Reveal it before focus
+      // or a programmatic click, otherwise keyboard actions target hidden UI.
+      if (overlay && (e.code === 'KeyM' || e.code === 'KeyL')) flushSync(() => collapse(true))
       const menu = document.querySelector<HTMLElement>('#thinking-menu:popover-open')
       if (menu && !e.shiftKey) menu.hidePopover()
       switch (e.code) {
@@ -169,8 +190,7 @@ function App() {
           newChat()
           break
         case 'KeyK':
-          collapse(false)
-          requestAnimationFrame(() => document.getElementById('search')?.focus())
+          showHistory()
           break
         case 'Comma':
           setup('providers')
@@ -243,15 +263,14 @@ function App() {
           <Welcome />
         ) : (
           <div className="workspace">
-            {!collapsed && (
-              <Sidebar collapse={() => collapse(true)} hasDraft={(id) => Object.hasOwn(drafts, id)} />
-            )}
-            <main className="main">
+            {overlay && <div aria-hidden className="history-backdrop" onClick={hideHistory} />}
+            {!collapsed && <Sidebar collapse={hideHistory} hasDraft={(id) => Object.hasOwn(drafts, id)} />}
+            <main className="main" inert={overlay}>
               {collapsed && (
                 <Icon
                   className="icon expand"
                   label={t('Развернуть панель', 'Show sidebar')}
-                  onClick={() => collapse(false)}
+                  onClick={showHistory}
                 >
                   <PanelLeftOpen />
                 </Icon>

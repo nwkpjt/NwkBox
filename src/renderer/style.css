@@ -521,6 +521,12 @@ dialog.drawer {
   gap: 8px;
   overflow-wrap: anywhere;
 }
+.history-backdrop {
+  position: fixed;
+  inset: 0;
+  background: #09090c73;
+  z-index: 2;
+}
 .workspace {
   height: 100%;
   display: flex;
