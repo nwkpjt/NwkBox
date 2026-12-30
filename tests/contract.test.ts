@@ -79,3 +79,13 @@ test('image metadata is accepted only for estimates, preview and timeline', () =
     }).success,
   ).toBe(false)
 })
+
+test('only preview accepts draft parameters and applies the same validation as persisted settings', () => {
+  const args = { chatId: crypto.randomUUID(), text: 'draft', attachments: [], chatParams: { temperature: 0 } }
+  expect(schemas['generation.preview'][0].safeParse(args).success).toBe(true)
+  expect(schemas['generation.start'][0].safeParse(args).success).toBe(false)
+  expect(schemas['generation.estimate'][0].safeParse(args).success).toBe(false)
+  for (const chatParams of [{ temperature: 5 }, { extra: { api_key: 'synthetic' } }, { maxTokens: 1.5 }]) {
+    expect(schemas['generation.preview'][0].safeParse({ ...args, chatParams }).success).toBe(false)
+  }
+})

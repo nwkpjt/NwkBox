@@ -231,7 +231,7 @@ export function register(win: BrowserWindow, entry: string, db: Store, secrets: 
       const { estimate, output, limit, system, images, documents } = gen.prepare(input, true).request
       return { estimate, output, limit, system, images, documents }
     },
-    'generation.preview': (input) => gen.prepare(input, true).request,
+    'generation.preview': ({ chatParams, ...input }) => gen.prepare(input, true, chatParams).request,
     'generation.start': (input) => {
       checkFiles(input)
       return gen.start(input)

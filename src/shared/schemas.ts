@@ -241,7 +241,7 @@ export const schemas = {
   'generation.start': [send, z.strictObject({ requestId: id, messageId: id })],
   'generation.cancel': [id, empty],
   'generation.savePending': [z.strictObject({ chatId: id, messageId: id }), empty],
-  'generation.preview': [previewInput, preview],
+  'generation.preview': [previewInput.extend({ chatParams: params.optional() }), preview],
   'generation.estimate': [previewInput, preview.omit({ body: true })],
   'attachments.cancel': [empty, empty],
   'attachments.extract': [

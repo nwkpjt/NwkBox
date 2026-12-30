@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { adapters, classifyError } from '../core'
 import { ProviderError } from '../core/errors'
-import type { Message, Send, Params, Credentials, Provider } from '../shared/types'
+import type { Preview, Message, Send, Params, Credentials, Provider } from '../shared/types'
 import type { TimelineMessage, Update } from '../shared/ipc-contract'
 import type { Store } from './db'
 import type { Secrets } from './secrets'
@@ -16,6 +16,10 @@ export function resolveParams(...layers: (Params | undefined)[]): Params {
     .flatMap((layer) => Object.entries(layer ?? {}))
     .filter(([, value]) => value !== undefined)
   return Object.fromEntries(fields)
+}
+function checkBudget(request: Preview) {
+  if (request.limit && request.estimate + request.output > request.limit)
+    throw new ProviderError('context_length', `${request.estimate} + ${request.output} > ${request.limit}`)
 }
 function createMessage(chatId: string, role: Message['role'], parentId?: string): Message {
   return {
@@ -79,15 +83,20 @@ export class Generation {
     for (const { controller } of this.running.values()) controller.abort()
   }
 
-  prepare(input: Send, preview = false) {
+  prepare(input: Send, preview = false, chatParams?: Params) {
     const state = this.db.state()
     const chat = required(state.chats.find((c) => c.id === input.chatId))
     const model = required(state.models.find((m) => m.id === chat.modelId))
     const provider = required(state.providers.find((p) => p.id === model.providerId))
     const preset = state.presets.find((p) => p.id === chat.presetId)
-    const params = resolveParams(model.params, preset?.params, chat.params)
+    const params = resolveParams(model.params, preset?.params, chatParams ?? chat.params)
     if (input.retryId && input.editId) throw new ProviderError('invalid', 'Edit')
-    const messages = this.db.contextMessages(chat.id, input.retryId ?? input.editId ?? chat.leaf, preview)
+    const limit = model.manual.contextWindow ?? model.api.contextWindow
+    const messages = this.db.contextMessages(
+      chat.id,
+      input.retryId ?? input.editId ?? chat.leaf,
+      preview || !!limit,
+    )
     const retry = input.retryId ? required(messages.pop()) : undefined
     const edit = input.editId ? required(messages.pop()) : undefined
     if ((retry && retry.role !== 'assistant') || (edit && edit.role !== 'user'))
@@ -105,6 +114,19 @@ export class Generation {
     if (user.attachments.some((file) => !file.mime.startsWith('image/') && !file.text?.trim()))
       throw new ProviderError('attachment_empty', 'Document')
     if (!preview && !user.text.trim() && !user.attachments.length) throw new ProviderError('invalid', 'Empty')
+    // Image cost depends only on the number of files. Check the budget before
+    // reading historical BLOBs. Never accept metadata in place of a new upload.
+    const history = retry ? [...messages, user] : messages
+    const deferred =
+      !preview && limit
+        ? history.filter((m) => m.attachments.some((f) => !f.dataUrl && f.mime.startsWith('image/')))
+        : []
+    if (deferred.length) {
+      checkBudget(
+        adapter.buildRequest(provider, model, params, [...messages, { ...user, excluded: false }], 'preview'),
+      )
+      for (const message of deferred) message.attachments = this.db.messageFiles(chat.id, message.id)
+    }
     messages.push({ ...user, excluded: false })
     const request = adapter.buildRequest(
       provider,
@@ -126,8 +148,7 @@ export class Generation {
     this.assertIdle(input.chatId)
     if (this.pending.has(input.chatId)) throw new ProviderError('busy', 'Unsaved response')
     const { chat, model, user, retry, request, provider } = this.prepare(input)
-    if (request.limit && request.estimate + request.output > request.limit)
-      throw new ProviderError('context_length', `${request.estimate} + ${request.output} > ${request.limit}`)
+    checkBudget(request)
     const credentials = this.secrets.get(this.db.secretId(provider.id))
     const message = {
       ...createMessage(chat.id, 'assistant', user.id),

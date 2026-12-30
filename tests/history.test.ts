@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Store } from '../src/main/db'
 import type { Message } from '../src/shared/types'
 
@@ -186,4 +186,33 @@ it('rejects cleared extraction even with a nonempty history before writing or co
     expect.objectContaining({ kind: 'attachment_empty' }),
   )
   expect(store.timeline(chatId)).toEqual(before)
+})
+
+it('checks a known context limit before reading image data, then sends full images when the request fits', () => {
+  const gen = generation()
+  const model = store.state().models[0]
+  const input = { chatId, text: 'next question', attachments: [] }
+  store.saveModel({ ...model, manual: { contextWindow: 1024 } })
+  const files = vi.spyOn(store, 'messageFiles')
+  const reads = vi.spyOn(store, 'contextMessages')
+  expect(() => gen.start(input)).toThrow(expect.objectContaining({ kind: 'context_length' }))
+  expect(reads).toHaveBeenCalledWith(chatId, next.id, true)
+  expect(files).not.toHaveBeenCalled()
+  store.saveModel({ ...model, manual: { contextWindow: 16384 } })
+  const request = gen.prepare(input).request
+  expect(JSON.stringify(request.body)).toContain(png)
+  expect(files).toHaveBeenCalledExactlyOnceWith(chatId, first.id)
+  expect(gen.prepare({ ...input, retryId: reply.id }).user.attachments).toEqual([picture, note])
+  expect(() => gen.prepare({ ...input, attachments: [image] })).toThrow()
+})
+
+it('previews draft parameters without modifying settings or writing a message', () => {
+  const gen = generation()
+  const input = { chatId, text: 'question', attachments: [] }
+  const draft = { temperature: 0, effort: 'high', maxTokens: 200 }
+  const preview = gen.prepare(input, true, draft).request
+  expect(preview.output).toBe(200)
+  expect(preview.body).toMatchObject({ temperature: 0, reasoning_effort: 'high' })
+  expect(gen.prepare(input).request.output).toBe(0)
+  expect(store.timeline(chatId)).toHaveLength(4)
 })

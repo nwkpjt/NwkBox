@@ -12,6 +12,7 @@ import type {
   Message,
   SearchHit,
   Send,
+  Params,
   Preview,
   Attachment,
 } from './types'
@@ -54,7 +55,7 @@ export interface Calls {
   'generation.cancel': [string, void]
   'generation.savePending': [{ chatId: string; messageId: string }, void]
   'generation.estimate': [Send, Omit<Preview, 'body'>]
-  'generation.preview': [Send, Preview]
+  'generation.preview': [Send & { chatParams?: Params }, Preview]
   'attachments.cancel': [void, void]
   'attachments.extract': [{ name: string; bytes: Uint8Array }, Attachment]
   'data.export': [{ format: 'markdown' | 'json'; ids: string[] }, boolean]
