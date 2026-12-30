@@ -16,6 +16,7 @@ import type { Model, Message, Preview, Problem, Attachment, Send, Params } from 
 import { Bubble, FileChip } from './Transcript'
 import { Brand, Dialog, Icon, Feedback, useT } from './ui'
 import { api, useWorkspace } from './workspace'
+import { useLeaveEditor } from './edits'
 import { Thinking } from './Thinking'
 import { Parameters } from './Models'
 
@@ -50,7 +51,11 @@ function ModelPicker({ close }: { close: () => void }) {
           placeholder={hint}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing) return
-            if (event.key === 'Enter' && options.length) choose(options[0])
+            if (event.key === 'Enter' && options.length) {
+              // Closing restores focus to the trigger. Consume Enter before it can reopen the picker.
+              event.preventDefault()
+              choose(options[0])
+            }
             if (event.key === 'ArrowDown') {
               event.preventDefault()
               list.current?.querySelector('button')?.focus()
@@ -161,7 +166,7 @@ function Template({ text, apply, close }: { text: string; apply: (s: string) => 
   )
 }
 
-type Estimate = Omit<Preview, 'body'> & { body?: unknown }
+type Estimate = Omit<Preview, 'body'>
 
 function ContextBudget({ preview }: { preview: Estimate }) {
   const t = useT()
@@ -196,32 +201,75 @@ function ContextBudget({ preview }: { preview: Estimate }) {
     </section>
   )
 }
-function RequestDrawer({
-  preview,
-  problem,
-  close,
-}: {
-  preview?: Estimate
-  problem?: Problem
-  close: () => void
-}) {
+function RequestDrawer({ input, close }: { input: Send; close: () => void }) {
   const { chat, model, setup, saveChat } = useWorkspace()
   const t = useT()
   const [valid, setValid] = useState(true)
   const [params, change] = useState<Params>(chat!.params)
   const [version, reset] = useState(0)
   const [showJson, setShowJson] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [saved, markSaved] = useState(false)
+  const [result, setResult] = useState<{ preview?: Preview; problem?: Problem }>()
+  const [updating, setUpdating] = useState(true)
+  const dirty = !valid || JSON.stringify(params) !== JSON.stringify(chat!.params)
+  const leave = useLeaveEditor(saving ? 'saving' : dirty ? 'dirty' : 'clean')
+  const preview = valid ? result?.preview : undefined
+  useEffect(() => {
+    if (!valid || !model) return
+    let active = true
+    setUpdating(true)
+    const timer = setTimeout(async () => {
+      const response = await api.generation.preview({ ...input, chatParams: params })
+      if (!active) return
+      setResult(response.ok ? { preview: response.value } : { problem: response.error })
+      setUpdating(false)
+    }, 160)
+    return () => {
+      active = false
+      clearTimeout(timer)
+    }
+  }, [input, model, params, valid])
+  async function apply(next: Params) {
+    setSaving(true)
+    try {
+      if (await saveChat({ params: next })) {
+        if (next !== params) {
+          change(next)
+          reset((n) => n + 1)
+        }
+        markSaved(true)
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
   return (
-    <Dialog title={t('Параметры чата', 'Chat parameters')} close={close} style="drawer">
+    <Dialog title={t('Параметры чата', 'Chat parameters')} close={() => leave(close)} style="drawer">
       <div className="flow">
-        {preview && <ContextBudget preview={preview} />}
-        <Feedback error={problem} />
+        {model && (
+          <div className="preview-summary" aria-busy={valid && updating}>
+            {preview && <ContextBudget preview={preview} />}
+            {valid && !updating && <Feedback error={result?.problem} />}
+            {valid && updating && !preview && (
+              <small role="status">{t('Считаем контекст…', 'Estimating context…')}</small>
+            )}
+            {!valid && (
+              <small className="danger">
+                {t('Исправьте параметры для предпросмотра.', 'Fix the fields to preview this request.')}
+              </small>
+            )}
+          </div>
+        )}
         <button
           className="outline"
-          onClick={() => {
-            close()
-            setup('models')
-          }}
+          disabled={saving}
+          onClick={() =>
+            leave(() => {
+              close()
+              setup('models')
+            })
+          }
         >
           {t('Возможности модели', 'Model capabilities')}
         </button>
@@ -231,30 +279,21 @@ function RequestDrawer({
             'Empty fields inherit preset and model settings.',
           )}
         </small>
-        <Parameters key={version} params={params} onValidityChange={setValid} change={change} model={model} />
-        <div className="row">
-          <button
-            data-testid="apply-params"
-            disabled={!valid}
-            className="primary"
-            onClick={() => saveChat({ params })}
-          >
-            {t('Применить', 'Apply')}
-          </button>
-          <button
-            onClick={() => {
-              change({})
-              reset(version + 1)
-              saveChat({ params: {} })
+        <fieldset className="request-fields" disabled={saving}>
+          <Parameters
+            key={version}
+            params={params}
+            onValidityChange={setValid}
+            change={(next) => {
+              markSaved(false)
+              change(next)
             }}
-          >
-            {t('Сбросить', 'Reset')}
-          </button>
-        </div>
-
+            model={model}
+          />
+        </fieldset>
         {preview && (
           <>
-            <h3>{t('Текущий запрос', 'Current request')}</h3>
+            <h3>{t('Предпросмотр запроса', 'Request preview')}</h3>
             <small>
               {t(
                 'Оценка по объёму UTF-8, около 3 байт на токен и 1024 токена на изображение. Фактическое значение зависит от модели.',
@@ -283,6 +322,7 @@ function RequestDrawer({
               <summary>{t('Предпросмотр JSON', 'Preview JSON')}</summary>
               <pre className="plain">
                 {showJson &&
+                  !updating &&
                   preview.body !== undefined &&
                   JSON.stringify(
                     preview.body,
@@ -294,6 +334,28 @@ function RequestDrawer({
           </>
         )}
       </div>
+      <footer className="drawer-actions row wrap">
+        <small role="status" className="grow">
+          {saving
+            ? t('Сохранение…', 'Saving…')
+            : dirty
+              ? t('Есть изменения', 'Unsaved changes')
+              : saved
+                ? t('Сохранено', 'Saved')
+                : ''}
+        </small>
+        <button disabled={saving} onClick={() => leave(() => apply({}))}>
+          {t('Сбросить', 'Reset')}
+        </button>
+        <button
+          data-testid="apply-params"
+          className="primary"
+          disabled={!valid || saving}
+          onClick={() => apply(params)}
+        >
+          {t('Применить', 'Apply')}
+        </button>
+      </footer>
     </Dialog>
   )
 }
@@ -324,7 +386,6 @@ export function Conversation({
   const [submitting, submit] = useState(false)
   const [error, fail] = useState<Problem>()
   const [preview, view] = useState<Estimate>()
-  const [issue, report] = useState<Problem>()
   const { attachments = emptyFiles, editing } = composer ?? {}
   const edit = (value?: Message) => patchComposer((old) => ({ ...old, editing: value }))
   const attach = (value: Attachment[]) => patchComposer((old) => ({ ...old, attachments: value }))
@@ -402,32 +463,31 @@ export function Conversation({
       }),
     [chat.id],
   )
+  // A draft may contain large images. Only pass metadata for preview and estimates.
+  const previewInput = useMemo<Send>(
+    () => ({
+      chatId: chat.id,
+      text: draft,
+      editId: editing?.id,
+      attachments: files.map((f) => (f.dataUrl ? { id: f.id, name: f.name, mime: f.mime, size: f.size } : f)),
+    }),
+    [chat.id, draft, editing?.id, files],
+  )
   useEffect(() => {
+    if (!model) {
+      view(undefined)
+      return
+    }
     let live = true
     const timer = setTimeout(async () => {
-      if (!model) {
-        report(undefined)
-        view(undefined)
-        return
-      }
-      const input = {
-        ...payload,
-        attachments: files.map((f) =>
-          f.dataUrl ? { id: f.id, name: f.name, size: f.size, mime: f.mime } : f,
-        ),
-      }
-      const result =
-        panel === 'params' ? await api.generation.preview(input) : await api.generation.estimate(input)
-      if (live) {
-        view(result.ok ? result.value : undefined)
-        report(result.ok ? undefined : result.error)
-      }
+      const result = await api.generation.estimate(previewInput)
+      if (live) view(result.ok ? result.value : undefined)
     }, 220)
     return () => {
       live = false
       clearTimeout(timer)
     }
-  }, [chat, model, preset, messages, files, editing, panel])
+  }, [previewInput, model, chat.params, chat.leaf, preset, messages])
   const { byId, siblings } = useMemo(() => {
     const byId = new Map<string, Message>()
     const siblings = new Map<string | undefined, Message[]>()
@@ -801,9 +861,7 @@ export function Conversation({
         </div>
       </section>
       {panel === 'model' && <ModelPicker close={() => open(undefined)} />}
-      {panel === 'params' && (
-        <RequestDrawer preview={preview} problem={issue} close={() => open(undefined)} />
-      )}
+      {panel === 'params' && <RequestDrawer input={previewInput} close={() => open(undefined)} />}
       {panel === 'template' && preset && (
         <Template text={preset.template} apply={(s) => change(draft + s)} close={() => open(undefined)} />
       )}
