@@ -62,8 +62,7 @@ export function Thinking({ locked }: { locked: boolean }) {
         }}
       >
         <BrainCircuit aria-hidden />
-        <span>
-          <span className="prefix">{title} · </span>
+        <span key={current}>
           {current}
           {mismatch && !unavailable ? ' *' : ''}
         </span>

@@ -627,6 +627,12 @@ export function Conversation({
         total.toLocaleString(t('ru-RU', 'en-US')) +
         (preview?.limit ? ' / ' + preview.limit.toLocaleString(t('ru-RU', 'en-US')) : '')
   const paramsLabel = t('Параметры чата', 'Chat parameters')
+  const sendLabel = t('Отправить', 'Send')
+  const enter = state.settings.send === 'enter'
+  const hint = t(
+    'Перетащите файл сюда. Shift + Enter для новой строки.',
+    'Drop a file here. Shift + Enter for a new line.',
+  )
   return (
     <>
       <header className="topbar">
@@ -679,13 +685,14 @@ export function Conversation({
             aria-label={paramsLabel}
             aria-description={count ? context + ' ' + count : undefined}
           >
-            <span className="readout">
-              <span>{count ? context : t('Параметры', 'Parameters')}</span>
-              {count && <span className="counter">{count}</span>}
-              {preview?.limit && total !== undefined && (
-                <meter aria-hidden value={Math.min(preview.limit, total)} max={preview.limit} />
-              )}
-            </span>
+            {count && (
+              <span className="readout">
+                <span className="counter">{count}</span>
+                {preview?.limit && total !== undefined && (
+                  <meter aria-hidden value={Math.min(preview.limit, total)} max={preview.limit} />
+                )}
+              </span>
+            )}
             <SlidersHorizontal />
           </button>
         </div>
@@ -822,6 +829,7 @@ export function Conversation({
             data-testid="composer"
             aria-label={t('Сообщение', 'Message')}
             aria-keyshortcuts="Control+L"
+            aria-description={hint}
             maxLength={1000000}
             rows={2}
             ref={input}
@@ -863,14 +871,13 @@ export function Conversation({
               <Icon
                 className="attach-action"
                 label={t(
-                  'Прикрепить файлы · до 8 по 10 МБ, 24 Мп, 200 000 знаков',
-                  'Attach files · up to 8 × 10 MiB, 24 MP, 200,000 characters',
+                  'Прикрепить или перетащить файлы · до 8 по 10 МБ, 24 Мп, 200 000 знаков',
+                  'Attach or drop files · up to 8 × 10 MiB, 24 MP, 200,000 characters',
                 )}
                 disabled={extracting || submitting}
                 onClick={() => file.current?.click()}
               >
                 <Paperclip />
-                <span>{t('Файл', 'File')}</span>
               </Icon>
               <Thinking locked={submitting} />
               {extracting && (
@@ -892,7 +899,6 @@ export function Conversation({
               )}
             </div>
             <div className="row">
-              <small>{state.settings.send === 'enter' ? 'Enter' : 'Ctrl + Enter'}</small>
               {active ? (
                 <Icon
                   className="primary icon"
@@ -906,7 +912,9 @@ export function Conversation({
                 <Icon
                   className="primary icon"
                   data-testid="send"
-                  label={t('Отправить', 'Send')}
+                  label={sendLabel}
+                  title={sendLabel + ' · ' + (enter ? 'Enter' : 'Ctrl + Enter')}
+                  aria-keyshortcuts={enter ? 'Enter Control+Enter' : 'Control+Enter'}
                   disabled={
                     !model || busy || extracting || !!emptyDocument || (!draft.trim() && !files.length)
                   }
@@ -918,14 +926,6 @@ export function Conversation({
             </div>
           </div>
         </div>
-        {empty && (
-          <div className="compose-hints">
-            <span>{t('Перетащите файлы в поле сообщения', 'Drop files into the message field')}</span>
-            <span>
-              <kbd>Shift + Enter</kbd> {t('новая строка', 'new line')}
-            </span>
-          </div>
-        )}
       </section>
       {panel === 'model' && <ModelPicker close={() => open(undefined)} />}
       {panel === 'params' && <RequestDrawer input={previewInput} close={() => open(undefined)} />}

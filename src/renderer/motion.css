@@ -1,0 +1,131 @@
+/* The base UI is static. No timing here gates focus, saving or input. */
+@media (prefers-reduced-motion: no-preference) {
+  :root {
+    --settle: cubic-bezier(0.2, 0.75, 0.25, 1);
+    --quick: 145ms var(--settle);
+  }
+  button,
+  .chat-link {
+    transition:
+      background-color var(--quick),
+      color var(--quick),
+      opacity var(--quick);
+  }
+  .sidebar kbd,
+  .preview-summary .budget {
+    transition: opacity var(--quick);
+  }
+  .composer {
+    transition:
+      border-color 180ms,
+      box-shadow 180ms,
+      background-color var(--quick);
+  }
+  .composer button svg,
+  .reset-field svg {
+    transition:
+      scale var(--quick),
+      rotate 180ms var(--settle);
+  }
+  .composer button:active:enabled svg {
+    scale: 0.86;
+  }
+  .reset-field:hover:enabled svg {
+    rotate: -35deg;
+  }
+  .thinking:has(+ :popover-open) > svg:last-child:not(:first-child) {
+    rotate: 180deg;
+  }
+  .stack-art .plate {
+    animation: unfold 380ms var(--settle) backwards;
+  }
+  .stack-art .plate:nth-last-child(2) {
+    animation-delay: 50ms;
+  }
+  .stack-art .plate:last-child {
+    animation-delay: 100ms;
+  }
+  .sidebar {
+    animation: slide-in 190ms var(--settle);
+    --offset: -16px;
+  }
+  dialog[open] {
+    animation: lift 170ms var(--settle);
+  }
+  dialog.drawer[open] {
+    animation: slide-in 220ms var(--settle);
+    --offset: 32px;
+  }
+  dialog[open]::backdrop {
+    animation: reveal 170ms ease-out;
+  }
+  #thinking-menu:popover-open {
+    animation: reveal 130ms ease-out;
+  }
+  /* Virtuoso remounts individual messages during scroll. Animate the
+     conversation once, and only the activity marker during a response. */
+  .timeline,
+  .split > section,
+  .empty-chat h1 {
+    animation: reveal 190ms ease-out;
+  }
+  .thinking > span,
+  .composer .file,
+  .prose details[open] > .reasoning {
+    animation: lift 180ms var(--settle);
+  }
+  .composer .primary:enabled svg {
+    animation: appear 180ms var(--settle);
+  }
+  .stream-dots i {
+    animation: reply 1.15s ease-in-out infinite;
+  }
+  .stream-dots i:nth-child(2) {
+    animation-delay: 120ms;
+  }
+  .stream-dots i:last-child {
+    animation-delay: 240ms;
+  }
+}
+
+@keyframes reveal {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes lift {
+  from {
+    opacity: 0;
+    translate: 0 5px;
+  }
+}
+@keyframes slide-in {
+  from {
+    opacity: 0;
+    translate: var(--offset) 0;
+  }
+}
+@keyframes unfold {
+  from {
+    opacity: 0;
+    translate: 0 -18px;
+  }
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+    scale: 0.72;
+  }
+}
+@keyframes reply {
+  0%,
+  50%,
+  100% {
+    opacity: 0.48;
+    translate: 0 0;
+  }
+  25% {
+    opacity: 1;
+    translate: 0 -3px;
+  }
+}

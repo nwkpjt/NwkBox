@@ -33,7 +33,7 @@ export const StackArt = memo(function StackArt() {
         <path d="M68 76h-5m5 0h5m-5-5v10M402 94h-5m5 0h5m-5-5v10" strokeWidth="2" />
       </g>
       {[2, 1, 0].map((n) => (
-        <g key={n} transform={'translate(264 ' + (48 + n * 34) + ')'}>
+        <g className="plate" key={n} transform={'translate(264 ' + (48 + n * 34) + ')'}>
           <use href="#plate" fill={n ? 'var(--surface)' : 'url(#copper)'} />
           {n ? (
             <path d="M-77 0 0 -38 77 0 0 38Z" fill="url(#hatch)" opacity={n === 1 ? 0.9 : 0.5} />

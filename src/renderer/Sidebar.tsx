@@ -86,6 +86,9 @@ export function Sidebar({ collapse, hasDraft }: { collapse: () => void; hasDraft
     [state.chats, archived],
   )
   const term = query.trim()
+  const recent = archived ? t('Архив', 'Archive') : t('Недавние', 'Recent')
+  const grouped = state.folders.length > 0 || !!folder
+  const unfiled = chats.filter((chat) => !chat.folderId && !chat.pinned)
   const button = (c: Chat) => (
     <div
       className={'chat-link row ' + (chat?.id === c.id ? 'selected' : '')}
@@ -159,6 +162,7 @@ export function Sidebar({ collapse, hasDraft }: { collapse: () => void; hasDraft
       <button
         className="primary"
         data-testid="new-chat"
+        aria-keyshortcuts="Control+N"
         onClick={() => {
           search('')
           archive(false)
@@ -167,7 +171,7 @@ export function Sidebar({ collapse, hasDraft }: { collapse: () => void; hasDraft
       >
         <Plus />
         {t('Новый чат', 'New chat')}
-        <kbd>Ctrl N</kbd>
+        <kbd aria-hidden>Ctrl N</kbd>
       </button>
       <div className="query">
         <Search />
@@ -193,7 +197,7 @@ export function Sidebar({ collapse, hasDraft }: { collapse: () => void; hasDraft
             {chats.some((x) => x.pinned) && <h4>{t('Закреплено', 'Pinned')}</h4>}
             {chats.filter((x) => x.pinned).map(button)}
             <div className="row spread">
-              <h4>{t('Папки', 'Folders')}</h4>
+              <h4>{grouped ? t('Папки', 'Folders') : recent}</h4>
               <Icon label={t('Новая папка', 'New folder')} onClick={() => setFolder(' ')}>
                 <FolderPlus />
               </Icon>
@@ -263,8 +267,8 @@ export function Sidebar({ collapse, hasDraft }: { collapse: () => void; hasDraft
                 )}
               </section>
             ))}
-            <h4>{archived ? t('Архив', 'Archive') : t('Недавние', 'Recent')}</h4>
-            {chats.filter((c) => !c.folderId && !c.pinned).map(button)}
+            {grouped && unfiled.length > 0 && <h4>{recent}</h4>}
+            {unfiled.map(button)}
             {!chats.length && <small>{t('Здесь пока нет чатов', 'No chats here yet')}</small>}
           </>
         )}
@@ -281,10 +285,10 @@ export function Sidebar({ collapse, hasDraft }: { collapse: () => void; hasDraft
           <Archive />
           {t('Архив', 'Archive')}
         </button>
-        <button data-testid="settings" onClick={() => setup('providers')}>
+        <button data-testid="settings" aria-keyshortcuts="Control+," onClick={() => setup('providers')}>
           <Settings2 />
           {t('Настройки', 'Settings')}
-          <kbd>Ctrl ,</kbd>
+          <kbd aria-hidden>Ctrl ,</kbd>
         </button>
       </footer>
       <div

@@ -5,17 +5,7 @@ import gfm from 'remark-gfm'
 import math from 'remark-math'
 import katex from 'rehype-katex'
 import 'katex/dist/katex.min.css'
-import {
-  ChevronLeft,
-  ChevronRight,
-  Eye,
-  EyeOff,
-  Image,
-  Paperclip,
-  Pencil,
-  RotateCw,
-  UserRound,
-} from 'lucide-react'
+import { ChevronLeft, ChevronRight, Eye, EyeOff, Image, Paperclip, Pencil, RotateCw } from 'lucide-react'
 import type { Message, Attachment, Problem } from '../shared/types'
 import { Brand, CopyText, Dialog, Feedback, Icon, useT } from './ui'
 import { api, useWorkspace } from './workspace'
@@ -273,14 +263,24 @@ export function Bubble({
     failed: t('Ошибка', 'Failed'),
     cancelled: t('Остановлено', 'Stopped'),
   }
+  const time = (
+    <MessageTime value={m.createdAt} lang={state.settings.lang} relative={state.settings.relativeTime} />
+  )
+  const excluded = m.excluded && <small>{t('Вне контекста', 'Excluded')}</small>
   return (
-    <article data-testid={m.role} className={'bubble ' + m.role + (m.excluded ? ' excluded' : '')}>
-      <div className="row author">
-        {user ? <UserRound /> : <Brand size={18} />}
-        <b>{user ? t('Вы', 'You') : m.model}</b>
-        <MessageTime value={m.createdAt} lang={state.settings.lang} relative={state.settings.relativeTime} />
-        {m.excluded && <small>{t('Вне контекста', 'Excluded')}</small>}
-      </div>
+    <article
+      data-testid={m.role}
+      aria-label={user ? t('Вы', 'You') : m.model}
+      className={'bubble ' + m.role + (m.excluded ? ' excluded' : '')}
+    >
+      {!user && (
+        <div className="row author">
+          <Brand size={18} />
+          <b>{m.model}</b>
+          {time}
+          {excluded}
+        </div>
+      )}
       <div className="prose">
         {m.reasoning && (
           <details>
@@ -314,6 +314,7 @@ export function Bubble({
         )}
       </div>
       <div className="row tools wrap">
+        {user && excluded}
         {siblings.length > 1 && (
           <>
             <Icon
@@ -370,11 +371,24 @@ export function Bubble({
           {m.excluded ? <EyeOff /> : <Eye />}
         </Icon>
         <span role="status" className={'message-status ' + m.status}>
-          {status[m.status]}
+          {m.status === 'streaming' ? (
+            <>
+              <span className="sr-only">{status[m.status]}</span>
+              <span className="stream-dots" aria-hidden title={status[m.status]}>
+                <i />
+                <i />
+                <i />
+              </span>
+            </>
+          ) : (
+            status[m.status]
+          )}
         </span>
+        {user && time}
         {usage && (
-          <small>
-            {t('Токены API', 'API tokens')} ↑ {usage.input ?? '—'} ↓ {usage.output ?? '—'}{' '}
+          <small title={t('Токены API · ввод и ответ', 'API tokens · input and output')}>
+            <span className="sr-only">{t('Токены API', 'API tokens')}</span> ↑ {usage.input ?? '—'} ↓{' '}
+            {usage.output ?? '—'}{' '}
             {usage.reasoning !== undefined && ' · ' + t('Рассуждения', 'Reasoning') + ' ' + usage.reasoning}
           </small>
         )}
