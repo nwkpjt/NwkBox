@@ -1,7 +1,7 @@
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { DatabaseSync } from 'node:sqlite'
 import { createServer } from 'node:http'
-import { mkdtempSync, rmSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
+import { writeFileSync, mkdtempSync, rmSync, mkdirSync, readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { once } from 'node:events'
@@ -95,7 +95,14 @@ async function shot(name: string) {
   const dir = process.env.NWKBOX_SCREENSHOTS ?? 'test-results/screenshots'
   mkdirSync(dir, { recursive: true })
   await page.evaluate(() => document.fonts.ready.then(() => true))
-  await page.screenshot({ path: join(dir, name + '.png'), animations: 'disabled' })
+  const path = join(dir, name + '.png')
+  if (name === 'thinking-zoom') {
+    // Chromium page screenshots clip the native viewport at non-default zoom.
+    const png = await app.evaluate(async ({ BrowserWindow }) =>
+      (await BrowserWindow.getAllWindows()[0].capturePage()).toPNG().toString('base64'),
+    )
+    writeFileSync(path, Buffer.from(png, 'base64'))
+  } else await page.screenshot({ path, animations: 'disabled' })
 }
 test.beforeAll(async () => {
   server.listen(0, '127.0.0.1')
@@ -111,7 +118,15 @@ test.beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'nwkbox-test-'))
 })
 test.afterEach(async () => {
-  if (app) await app.close()
+  if (app) {
+    // A failed test may leave a pending answer. Never block teardown on a native dialog.
+    await app
+      .evaluate(({ dialog }) => {
+        dialog.showMessageBoxSync = () => 2
+      })
+      .catch(() => {})
+    await app.close()
+  }
   rmSync(root, { recursive: true, force: true, maxRetries: 5 })
 })
 test('desktop onboarding, streaming, persisted branches, IPC, files and recovery', async () => {
@@ -289,7 +304,9 @@ test('desktop onboarding, streaming, persisted branches, IPC, files and recovery
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(2560, 1440))
   await shot('large')
   expect(await app.evaluate(({ app }) => app.getPath('userData'))).toBe(resolve(root))
+
   await page.keyboard.press('Escape')
+  await id('confirm').click()
   const file = join(root, 'archive.json')
   await app.evaluate(({ dialog }, path) => {
     dialog.showSaveDialogSync = () => path
@@ -630,6 +647,184 @@ test('an interrupted SQLite commit is recoverable without a second provider requ
   } finally {
     db.close()
   }
+  await app.close()
+  await launch()
+  await expect(id('assistant')).toContainText('Отчёт')
+  await expect(id('retry-save')).toHaveCount(0)
+  expect(requests).toHaveLength(1)
+  expect(pageErrors).toEqual([])
+})
+
+test('provider, preset and chat edits require an explicit discard and survive a failed write', async () => {
+  await localChat()
+  await id('settings').click()
+  const original = await id('provider-name').inputValue()
+  await id('provider-name').fill('Edited provider')
+  await id('provider').selectOption('new')
+  await expect(id('confirm')).toHaveText('Discard')
+  await page.getByRole('button', { name: 'Keep editing' }).click()
+  await expect(id('provider-name')).toHaveValue('Edited provider')
+  await id('tab-presets').click()
+  await id('confirm').click()
+  const name = page.getByRole('textbox', { name: 'Name', exact: true })
+  await name.fill('Keep me')
+  await page.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(id('confirm')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Keep editing' })).toBeFocused()
+  await shot('guard')
+  await page.keyboard.press('Escape')
+  await expect(name).toHaveValue('Keep me')
+  await id('save-preset').click()
+  await expect(id('save-preset')).toContainText('Saved')
+  await id('tab-providers').click()
+  await expect(id('provider-name')).toHaveValue(original)
+  await page.keyboard.press('Escape')
+  await id('composer').fill('preview question')
+  await id('params').click()
+  await id('maxTokens').fill('1250')
+  await id('effort').selectOption('high')
+  await expect(id('budget')).toContainText('Includes output budget')
+  await page.getByText('Preview JSON', { exact: true }).click()
+  const json = page.locator('dialog pre')
+  await expect(json).toContainText('"reasoning_effort": "high"')
+  const preview = JSON.parse(await json.innerText())
+  expect(preview).toMatchObject({ max_tokens: 1250, reasoning_effort: 'high' })
+  expect(requests).toHaveLength(0)
+  await page.keyboard.press('Escape')
+  await expect(id('confirm')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(id('maxTokens')).toHaveValue('1250')
+  await page.getByRole('button', { name: 'Model capabilities' }).click()
+  await page.getByRole('button', { name: 'Keep editing' }).click()
+  await id('budget').scrollIntoViewIfNeeded()
+  await shot('live-budget')
+  const db = new DatabaseSync(join(root, 'nwkbox.sqlite'))
+  try {
+    db.exec(
+      "CREATE TRIGGER fail_params BEFORE UPDATE OF params ON chats BEGIN SELECT RAISE(ABORT,'write failure'); END",
+    )
+    await id('apply-params').click()
+    await expect(page.getByRole('dialog', { name: 'Error', exact: true })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(id('maxTokens')).toHaveValue('1250')
+    await expect(page.locator('.drawer-actions')).toContainText('Unsaved changes')
+    db.exec('DROP TRIGGER fail_params')
+  } finally {
+    db.close()
+  }
+  await id('apply-params').click()
+  await expect(page.locator('.drawer-actions')).toContainText('Saved')
+  await page.keyboard.press('Escape')
+  await id('send').click()
+  await expect(id('assistant')).toContainText('Отчёт')
+  const { route, correctProviderKey, ...wire } = requests[0]
+  expect(route).toBe('/v1/chat/completions')
+  expect(typeof correctProviderKey).toBe('boolean')
+  expect(wire).toEqual(preview)
+  await id('params').click()
+  await page.getByText('Additional parameters (JSON)').click()
+  await page.getByLabel('JSON', { exact: true }).fill('{')
+  await page.keyboard.press('Escape')
+  await id('confirm').click()
+  await id('params').click()
+  await expect(id('maxTokens')).toHaveValue('1250')
+  expect(pageErrors).toEqual([])
+})
+
+test('long custom reasoning levels can be found at 200% zoom and survive a change of model', async () => {
+  await localChat()
+  const custom = 'research-' + 'a'.repeat(500)
+  await page.evaluate(async (custom) => {
+    const api = window.nwk
+    const app = await api.app.state()
+    if (!app.ok) throw Error('profile')
+    const model = app.value.models.find((m) => m.apiId === 'Atlas')!
+    const reasoningEfforts = ['low', ...Array.from({ length: 98 }, (_, i) => 'custom-' + i), custom]
+    const result = await api.models.save({ ...model, manual: { reasoningEfforts } })
+    if (!result.ok) throw Error(result.error.kind)
+  }, custom)
+  await page.reload()
+  await expect(id('thinking')).toBeVisible()
+  await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0]
+    win.setSize(680, 500)
+    win.webContents.setZoomFactor(2)
+  })
+  await page.keyboard.press('Control+Shift+m')
+  const items = page.getByRole('menuitemradio')
+  await expect(items).toHaveCount(101)
+  await expect(items.first()).toBeFocused()
+  await page.keyboard.press('End')
+  await expect(items.last()).toBeFocused()
+  await expect(items.last()).toBeInViewport({ ratio: 0.99 })
+  await shot('thinking-zoom')
+  await page.keyboard.press('Home')
+  await page.keyboard.type('res')
+  await expect(items.last()).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(id('thinking')).toHaveAttribute('title', new RegExp(custom))
+  await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0]
+    win.webContents.setZoomFactor(1)
+    win.setSize(1366, 768)
+  })
+  await id('model').click()
+  await id('model-search').fill('Boreal')
+  await id('model-search').press('Enter')
+  await expect(id('model')).toContainText('Boreal')
+  await expect(id('model-search')).toHaveCount(0)
+  await id('thinking').click()
+  await expect(page.locator('#thinking-menu [aria-checked=true]')).toBeFocused()
+  await expect(page.locator('#thinking-menu [aria-checked=true]')).toHaveAttribute('data-effort', custom)
+  await page.keyboard.press('Escape')
+  await id('composer').fill('custom reasoning')
+  await id('send').click()
+  await expect(id('assistant')).toContainText('Отчёт')
+  expect(requests[0]).toMatchObject({ model: 'Boreal', reasoning_effort: custom })
+  expect(pageErrors).toEqual([])
+})
+
+test('closing with unsaved answers defaults to staying and allows a local retry at exit', async () => {
+  await localChat()
+  const db = new DatabaseSync(join(root, 'nwkbox.sqlite'))
+  try {
+    db.exec(`CREATE TRIGGER block_exit_write BEFORE UPDATE OF status ON messages
+      WHEN NEW.status='completed'
+      BEGIN SELECT RAISE(ABORT,'temporary write failure'); END`)
+    await id('composer').fill('Save on exit')
+    await id('composer').press('Enter')
+    await expect(id('retry-save')).toBeVisible()
+    async function tryClosing(choice: number) {
+      return app.evaluate(async ({ dialog, BrowserWindow }, choice) => {
+        const calls: { message: string; buttons?: string[]; cancelId?: number; defaultId?: number }[] = []
+        dialog.showMessageBoxSync = (...args: unknown[]) => {
+          const { message, buttons, cancelId, defaultId } = args.at(-1) as Electron.MessageBoxSyncOptions
+          calls.push({ message, buttons, cancelId, defaultId })
+          return choice
+        }
+        const win = BrowserWindow.getAllWindows()[0]
+        win.close()
+        await new Promise<void>((resolve) => setImmediate(resolve))
+        return calls
+      }, choice)
+    }
+    const warning = {
+      message: 'Unsaved answers (1)',
+      buttons: ['Stay', 'Save and exit', 'Exit without saving'],
+      defaultId: 0,
+      cancelId: 0,
+    }
+    expect(await tryClosing(0)).toMatchObject([warning])
+    await expect(id('assistant')).toContainText('Отчёт')
+    expect(await tryClosing(1)).toMatchObject([warning, { message: 'Could not save answers' }])
+    await expect(id('retry-save')).toBeVisible()
+    db.exec('DROP TRIGGER block_exit_write')
+  } finally {
+    db.close()
+  }
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBoxSync = () => 1
+  })
   await app.close()
   await launch()
   await expect(id('assistant')).toContainText('Отчёт')
