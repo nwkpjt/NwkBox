@@ -1,6 +1,7 @@
 import * as http from 'node:http'
 import * as https from 'node:https'
 import { z } from 'zod'
+import { sendBody } from './upload'
 import type { Capabilities, Credentials, Provider } from '../shared/types'
 import { classifyError, ProviderError, redact, remoteError } from './errors'
 import { decodeEvents, parseSSE, type StreamEvent } from './sse'
@@ -118,7 +119,8 @@ async function* exchange<T>(
           if (!combined.aborted) arm(profile.firstTimeout)
         })
       })
-      request.end(chat ? JSON.stringify(body) : undefined)
+      if (chat) sendBody(request, body)
+      else request.end()
     })
     const status = response.statusCode ?? 0
     if (status < 200 || status >= 300) {

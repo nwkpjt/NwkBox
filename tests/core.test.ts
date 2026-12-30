@@ -1,3 +1,4 @@
+import { visionParts } from '../src/core/upload'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createServer, type Server, type RequestListener } from 'node:http'
 import { once } from 'node:events'
@@ -402,4 +403,71 @@ it('honours the current effort list, including custom levels and explicit none',
   expect(
     buildRequest(profile, { ...next, disabled: ['reasoning_effort'] }, { effort: 'high' }, [message]).body,
   ).not.toHaveProperty('reasoning_effort')
+})
+
+describe('large vision uploads', () => {
+  const url = 'data:image/png;base64,' + 'A+/b'.repeat(32_768)
+  const part = { type: 'image_url', image_url: { url } }
+  const large = { model: 'test', messages: [{ role: 'user', content: Array(80).fill(part) }] }
+
+  it('uses native JSON for small requests and never splices untrusted strings into the wire format', () => {
+    expect(visionParts({ messages: [{ role: 'assistant', content: 'plain' }] })).toBeUndefined()
+    for (const value of ['data:image/png;base64,AA==', url + '"', url + '\n', url + '\\', url + 'я']) {
+      const unsafe = { image_url: { url: value } }
+      const messages = [{ content: [unsafe] }]
+      expect(visionParts({ messages })).toBeUndefined()
+      const mixed = { messages: [{ content: [part, unsafe] }] }
+      expect(visionParts(mixed)?.join('')).toBe(JSON.stringify(mixed))
+    }
+  })
+
+  it('delivers exactly the original JSON with an explicit byte count to a slow reader', async () => {
+    const first = { role: 'user', content: [{ type: 'text', text: '' }, part] }
+    const body = {
+      model: 'Atlas',
+      stream: true,
+      messages: [first, { role: 'assistant', content: 'Кириллица' }, ...large.messages],
+      extra: { 'nested "key"': [true, false, null, 'a\nb', '😀', -2.1e-8] },
+      unused: undefined,
+    }
+    // Put the first half of a surrogate pair at the end of a write block.
+    first.content[0] = {
+      type: 'text',
+      text: 'x'.repeat(65535 - JSON.stringify(body).indexOf('"text":""') - 8) + '📎',
+    }
+    const expected = JSON.stringify(body)
+    expect(expected.indexOf('📎')).toBe(65535)
+    const chunks: Buffer[] = []
+    let size: string | undefined
+    let chunked: string | undefined
+    const provider = await serve(async (req, res) => {
+      size = req.headers['content-length']
+      chunked = req.headers['transfer-encoding']
+      await new Promise((resolve) => setTimeout(resolve, 40))
+      for await (const chunk of req) chunks.push(chunk)
+      res.end(event('received') + 'data: [DONE]\n\n')
+    })
+    await collect(stream(provider, credentials, body, signal))
+    expect(size).toBe(String(Buffer.byteLength(expected)))
+    expect(chunked).toBeUndefined()
+    expect(Buffer.concat(chunks).equals(Buffer.from(expected))).toBe(true)
+  })
+  it.each(['timeout', 'aborted', 'rate_limit'])(
+    'handles %s before the server reads the body',
+    async (kind) => {
+      const stop = new AbortController()
+      let calls = 0
+      const provider = await serve((req, res) => {
+        calls++
+        req.pause()
+        if (kind === 'aborted') stop.abort()
+        if (kind === 'rate_limit') res.writeHead(429).end('{"error":{"message":"busy"}}')
+      })
+      const read = collect(
+        stream({ ...provider, firstTimeout: kind === 'timeout' ? 0.3 : 5 }, credentials, large, stop.signal),
+      )
+      await expect(read).rejects.toMatchObject({ kind })
+      expect(calls).toBe(1)
+    },
+  )
 })
