@@ -220,6 +220,18 @@ export const schemas = {
   'secrets.unlock': [z.strictObject({ id, password }), empty],
   'secrets.remove': [id, empty],
   'settings.save': [settingsSchema, empty],
+  'models.probe': [
+    z.strictObject({
+      id,
+      kind: z.enum(['textInput', 'visionInput', 'streaming', 'reasoning']),
+      effort: label.optional(),
+    }),
+    z.strictObject({
+      support,
+      reason: z.enum(['verified', 'unsupported', 'inconclusive', 'accepted']),
+    }),
+  ],
+  'models.cancelProbe': [id, empty],
   'models.save': [modelSchema, empty],
   'models.remove': [id, empty],
   'chats.save': [chatSchema, empty],

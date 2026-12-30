@@ -2,6 +2,7 @@ import { app, dialog, ipcMain, shell, type BrowserWindow } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { classifyError, listModels, validateProvider } from '../core'
 import { ProviderError } from '../core/errors'
+import { probeModel } from '../core/probe'
 import { validateImage } from '../core/images'
 import type { Store } from './db'
 import type { Secrets } from './secrets'
@@ -42,7 +43,14 @@ export function register(win: BrowserWindow, entry: string, db: Store, secrets: 
   // Retain only failed text writes. Attachments remain scoped to the renderer.
   const drafts = new Map<string, string>()
   const connecting = new Map<string, AbortController>()
+  const probes = new Map<string, { providerId: string; controller: AbortController }>()
+  function stopProbes(providerId?: string) {
+    for (const probe of probes.values()) {
+      if (!providerId || providerId === probe.providerId) probe.controller.abort()
+    }
+  }
   function stop() {
+    stopProbes()
     cancelExtraction()
     gen.stop()
     for (const c of connecting.values()) c.abort()
@@ -125,7 +133,7 @@ export function register(win: BrowserWindow, entry: string, db: Store, secrets: 
   }
   function idle() {
     gen.assertIdle()
-    if (connecting.size) throw new ProviderError('busy', 'Connection')
+    if (connecting.size || probes.size) throw new ProviderError('busy', 'Connection')
   }
   const handlers: Handlers = {
     'app.state': () => {
@@ -156,6 +164,7 @@ export function register(win: BrowserWindow, entry: string, db: Store, secrets: 
       const old = db.state().providers.find((p) => p.id === provider.id)
       const previous = old && db.secretId(provider.id)
       connecting.get(provider.id)?.abort()
+      stopProbes(provider.id)
       let allocated: string | undefined
       try {
         db.transaction(() => {
@@ -173,6 +182,7 @@ export function register(win: BrowserWindow, entry: string, db: Store, secrets: 
     },
     'providers.remove': (id) => {
       connecting.get(id)?.abort()
+      stopProbes(id)
       const key = db.secretId(id)
       db.removeProvider(id)
       secrets.remove(key)
@@ -217,13 +227,37 @@ export function register(win: BrowserWindow, entry: string, db: Store, secrets: 
       }
     },
     'secrets.unlock': ({ id, password }) => secrets.unlock(db.secretId(id), password),
-    'secrets.remove': (id) => secrets.remove(db.secretId(id)),
+    'secrets.remove': (id) => {
+      stopProbes(id)
+      secrets.remove(db.secretId(id))
+    },
+    'models.probe': async ({ id, kind, effort }) => {
+      if (probes.has(id)) throw new ProviderError('busy', 'Probe')
+      const { models, providers } = db.state()
+      const model = required(models.find((m) => m.id === id))
+      const provider = required(providers.find((p) => p.id === model.providerId))
+      const credentials = secrets.get(db.secretId(provider.id))
+      const controller = new AbortController()
+      probes.set(id, { providerId: provider.id, controller })
+      try {
+        const result = await probeModel(provider, model, credentials, kind, controller.signal, effort)
+        if (controller.signal.aborted) throw new ProviderError('aborted', 'Probe')
+        return result
+      } finally {
+        probes.delete(id)
+      }
+    },
+    'models.cancelProbe': (id) => probes.get(id)?.controller.abort(),
     'models.save': (input) => {
       const previous = db.state().models.find((m) => m.id === input.id)
       if (previous && previous.providerId !== input.providerId) throw new ProviderError('invalid', 'Provider')
+      probes.get(input.id)?.controller.abort()
       db.saveModel({ ...input, api: previous?.apiId === input.apiId ? previous.api : {} })
     },
-    'models.remove': (id) => db.removeModel(id),
+    'models.remove': (id) => {
+      probes.get(id)?.controller.abort()
+      db.removeModel(id)
+    },
     'chats.save': (input) => {
       const pending = drafts.get(input.id)
       db.saveChat(pending === undefined ? input : { ...input, draft: pending })

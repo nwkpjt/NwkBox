@@ -5,6 +5,8 @@ import type {
   Provider,
   Credentials,
   Model,
+  ProbeKind,
+  ProbeResult,
   Chat,
   Settings,
   Folder,
@@ -39,6 +41,8 @@ export interface Calls {
   'providers.connect': [string, Model[]]
   'secrets.unlock': [{ id: string; password: string }, void]
   'secrets.remove': [string, void]
+  'models.probe': [{ id: string; kind: ProbeKind; effort?: string }, ProbeResult]
+  'models.cancelProbe': [string, void]
   'models.save': [Model, void]
   'models.remove': [string, void]
   'chats.save': [Chat, void]

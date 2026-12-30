@@ -205,13 +205,21 @@ export async function* stream(
   body: unknown,
   signal: AbortSignal,
   think = false,
+  observe?: (kind: 'delta' | 'refusal') => void,
 ): AsyncGenerator<StreamEvent> {
   yield* exchange(
     provider,
     credentials,
     signal,
     (response, received) => {
-      return decodeEvents(parseSSE(response), provider.reasoningFields, credentials, think, received)
+      return decodeEvents(
+        parseSSE(response),
+        provider.reasoningFields,
+        credentials,
+        think,
+        received,
+        observe,
+      )
     },
     body,
   )

@@ -1,7 +1,9 @@
 import { Wordmark } from './Brand'
-import { useContext, useState } from 'react'
+import { blankModel } from './Models'
+import { ProviderModels } from './ProviderModels'
+import { useContext, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowRight, Check, PlugZap, Trash2 } from 'lucide-react'
-import type { Provider, SecretMode, Model, Problem } from '../shared/types'
+import type { Provider, SecretMode, Problem } from '../shared/types'
 import type { SecretInput } from '../shared/ipc-contract'
 import { EditContext, useEditScope, useEditorState } from './edits'
 import { Blueprint, Feedback, useT } from './ui'
@@ -112,20 +114,11 @@ function blankProvider(): Provider {
   }
 }
 
-export function blankModel(providerId: string, apiId = ''): Model {
-  return {
-    id: crypto.randomUUID(),
-    providerId,
-    apiId,
-    name: apiId,
-    group: '',
-    favorite: false,
-    missing: false,
-    api: {},
-    manual: {},
-    params: {},
-    think: false,
-    disabled: [],
+function suggestedName(baseUrl: string) {
+  try {
+    return new URL(baseUrl).host
+  } catch {
+    return ''
   }
 }
 
@@ -202,11 +195,19 @@ function ProviderEditor({
   const [manual, setManual] = useState('')
   const [selected, setSelected] = useState('')
   const [saved, setSaved] = useState(false)
+  const [catalogRevision, refreshCatalog] = useState(0)
+  const [empty, setEmpty] = useState(false)
+  const providerName = p.name.trim() || suggestedName(p.baseUrl)
   const dirty =
     !!(key || headers || password || manual.trim()) ||
     (p !== clean && JSON.stringify(p) !== JSON.stringify(clean))
   const leave = useEditorState(dirty, busy)
   const existing = state.secrets[p.id] ?? 'none'
+  const fetched = saved && !busy && !error && connected.has(p.id)
+  const resultHeading = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (fetched) resultHeading.current?.scrollIntoView({ block: 'start' })
+  }, [fetched])
   const models = state.models.filter((m) => m.providerId === p.id && !m.missing)
   const modelId = models.find((m) => m.id === selected)?.id ?? models[0]?.id
   const insecure =
@@ -215,6 +216,7 @@ function ProviderEditor({
   const change = (patch: Partial<Provider>) => {
     set({ ...p, ...patch })
     setSaved(false)
+    setEmpty(false)
     setError(undefined)
   }
   async function submit(connect = false, manualId = '', confirmed = false) {
@@ -247,20 +249,27 @@ function ProviderEditor({
           password: mode === 'vault' ? password : undefined,
         }
       }
-      const result = await api.providers.save({
-        provider: {
-          ...p,
-          name: p.name.trim(),
-          baseUrl: p.baseUrl.trim(),
-          reasoningFields: p.reasoningFields.filter(Boolean),
-        },
-        secret,
-      })
+      const provider = {
+        ...p,
+        name: providerName,
+        baseUrl: p.baseUrl.trim(),
+        reasoningFields: p.reasoningFields.filter(Boolean),
+      }
+      const result = await api.providers.save({ provider, secret })
       if (!result.ok) {
         setError(result.error)
         return
       }
-      setClean(p)
+      set(provider)
+      setClean(provider)
+      if (
+        secret ||
+        old?.baseUrl !== provider.baseUrl ||
+        old?.maxField !== provider.maxField ||
+        old?.reasoningFields.join(',') !== provider.reasoningFields.join(',')
+      )
+        refreshCatalog((value) => value + 1)
+      setEmpty(false)
       setKey('')
       setHeaders('')
       setPassword('')
@@ -272,6 +281,7 @@ function ProviderEditor({
         setConnecting(false)
         connection(p.id, test.ok)
         if (!test.ok) setError(test.error)
+        else setEmpty(test.value.length === 0)
       }
       if (manualId) {
         const known = state.models.find((m) => m.providerId === p.id && m.apiId === manualId)
@@ -304,6 +314,7 @@ function ProviderEditor({
           {t('Название', 'Name')}
           <input
             data-testid="provider-name"
+            placeholder={suggestedName(p.baseUrl) || t('Необязательно', 'Optional')}
             value={p.name}
             onChange={(e) => change({ name: e.target.value })}
           />
@@ -472,11 +483,11 @@ function ProviderEditor({
         <button
           data-testid="connect"
           className="primary"
-          disabled={busy || !p.name.trim() || !p.baseUrl.trim() || (insecure && !p.allowHttp)}
+          disabled={busy || !providerName || !p.baseUrl.trim() || (insecure && !p.allowHttp)}
           onClick={() => submit(true)}
         >
           <PlugZap />
-          {busy ? t('Подключение…', 'Connecting…') : t('Проверить соединение', 'Test connection')}
+          {connecting ? t('Получение моделей…', 'Fetching models…') : t('Получить модели', 'Fetch models')}
         </button>
         {connecting && (
           <button className="outline" data-testid="cancel-connect" onClick={() => api.providers.cancel(p.id)}>
@@ -491,14 +502,16 @@ function ProviderEditor({
       </div>
       <Feedback error={error} />
       {saved && !busy && !error && (
-        <div className="row success" role="status">
+        <div ref={resultHeading} className="row success" role="status">
           <Check />
-          {connected.has(p.id)
-            ? t('Подключено. Моделей', 'Connected. Models') + ' · ' + models.length
-            : t('Сохранено', 'Saved')}
+          {empty
+            ? t('Список пуст. Добавьте модель по ID.', 'Empty list. Add a model by ID.')
+            : connected.has(p.id)
+              ? t('Подключено. Моделей', 'Connected. Models') + ' · ' + models.length
+              : t('Сохранено', 'Saved')}
         </div>
       )}
-      <details open={!!error || undefined}>
+      <details open={!!error || empty || undefined}>
         <summary>{t('Ввести ID модели вручную', 'Enter a model ID manually')}</summary>
         <div className="row">
           <input
@@ -515,12 +528,6 @@ function ProviderEditor({
             {t('Добавить', 'Add')}
           </button>
         </div>
-        <small>
-          {t(
-            'Проверить модель можно коротким сообщением в чате. Возможны списания.',
-            'Send a short message in chat to test this model. Charges may apply.',
-          )}
-        </small>
       </details>
       {onboarding && models.length > 0 && (
         <>
@@ -545,6 +552,9 @@ function ProviderEditor({
           </button>
         </>
       )}
+      {models.length > 0 && (
+        <ProviderModels key={catalogRevision} models={models} provider={current} locked={busy || dirty} />
+      )}
       {!busy && !onboarding && state.providers.some((x) => x.id === p.id) && (
         <div className="row wrap">
           {existing !== 'none' && (
@@ -553,6 +563,7 @@ function ProviderEditor({
               onClick={() =>
                 confirm(t('Удалить ключ и заголовки?', 'Remove credentials?'), async () => {
                   if (check(await api.secrets.remove(p.id))) {
+                    refreshCatalog((value) => value + 1)
                     connection(p.id, false)
                     setSaved(false)
                     setPassword('')

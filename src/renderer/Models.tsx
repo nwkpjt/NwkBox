@@ -7,7 +7,23 @@ import type { Params, Model, Preset } from '../shared/types'
 import type { Result } from '../shared/ipc-contract'
 import { thinking, normalizeEfforts, numberInRange, parseExtra } from '../shared/parameters'
 import { api, useWorkspace } from './workspace'
-import { blankModel } from './Providers'
+
+export function blankModel(providerId: string, apiId = ''): Model {
+  return {
+    id: crypto.randomUUID(),
+    providerId,
+    apiId,
+    name: apiId,
+    group: '',
+    favorite: false,
+    missing: false,
+    api: {},
+    manual: {},
+    params: {},
+    think: false,
+    disabled: [],
+  }
+}
 
 function readNumber(input: HTMLInputElement) {
   return input.value || input.validity.badInput ? input.valueAsNumber : undefined
@@ -263,11 +279,13 @@ function useEditor<T extends Model | Preset>(initial: T | (() => T)) {
   }
 }
 
-export function Models() {
+export function Models({ target }: { target?: Model }) {
   const t = useT()
   const { state, model, check, refresh, confirm } = useWorkspace()
   const [query, search] = useState('')
-  const editor = useEditor(() => model ?? state.models[0] ?? blankModel(state.providers[0]?.id ?? ''))
+  const editor = useEditor(
+    () => target ?? model ?? state.models[0] ?? blankModel(state.providers[0]?.id ?? ''),
+  )
   const { item: m, set, saved, saving } = editor
   const patch = (changes: Partial<Model>) => set({ ...m, ...changes })
   const manual = m.manual
@@ -305,35 +323,39 @@ export function Models() {
   if (!state.providers.length) return <p>{t('Сначала добавьте провайдера.', 'Add a provider first.')}</p>
   return (
     <>
-      <div className="row">
-        <input
-          type="search"
-          placeholder={t('Найти модель', 'Search models')}
-          value={query}
-          onChange={(e) => search(e.target.value)}
-        />
-        <button className="outline" disabled={saving} onClick={add}>
-          <Plus />
-          {t('Добавить', 'Add')}
-        </button>
-      </div>
-      <select
-        aria-label={t('Модель', 'Model')}
-        value={m.id}
-        disabled={saving}
-        onChange={(e) => editor.select(state.models.find((x) => x.id === e.target.value)!)}
-      >
-        {!matches.some((x) => x.id === m.id) && (
-          <option value={m.id}>{m.name || t('Новая модель', 'New model')}</option>
-        )}
-        {matches.map((x) => (
-          <option key={x.id} value={x.id}>
-            {x.favorite ? '★ ' : ''}
-            {x.name || x.apiId} · {state.providers.find((p) => p.id === x.providerId)?.name}
-            {x.missing ? t(' (нет в списке)', ' (missing)') : ''}
-          </option>
-        ))}
-      </select>
+      {!target && (
+        <>
+          <div className="row">
+            <input
+              type="search"
+              placeholder={t('Найти модель', 'Search models')}
+              value={query}
+              onChange={(e) => search(e.target.value)}
+            />
+            <button className="outline" disabled={saving} onClick={add}>
+              <Plus />
+              {t('Добавить', 'Add')}
+            </button>
+          </div>
+          <select
+            aria-label={t('Модель', 'Model')}
+            value={m.id}
+            disabled={saving}
+            onChange={(e) => editor.select(state.models.find((x) => x.id === e.target.value)!)}
+          >
+            {!matches.some((x) => x.id === m.id) && (
+              <option value={m.id}>{m.name || t('Новая модель', 'New model')}</option>
+            )}
+            {matches.map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.favorite ? '★ ' : ''}
+                {x.name || x.apiId} · {state.providers.find((p) => p.id === x.providerId)?.name}
+                {x.missing ? t(' (нет в списке)', ' (missing)') : ''}
+              </option>
+            ))}
+          </select>
+        </>
+      )}
       <div className="grid">
         <label>
           {t('Провайдер', 'Provider')}
@@ -506,7 +528,7 @@ export function Models() {
           {saved && <Check />}
           {saved ? t('Сохранено', 'Saved') : t('Сохранить', 'Save')}
         </button>
-        {existing && (
+        {existing && !target && (
           <button
             className="danger"
             disabled={saving}

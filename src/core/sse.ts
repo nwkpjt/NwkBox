@@ -138,6 +138,7 @@ export async function* decodeEvents(
   credentials: Credentials,
   think: boolean,
   received: () => void,
+  observe?: (kind: 'delta' | 'refusal') => void,
 ): AsyncGenerator<StreamEvent> {
   let finished = ''
   let hasOutput = false
@@ -181,7 +182,10 @@ export async function* decodeEvents(
       if (!usage && !choices) throw new ProviderError('protocol', 'choices')
       const choice = choices?.find((entry) => (entry.index ?? 0) === 0)
       received()
+      // Count wire deltas before think-tag parsing or redaction can split a single JSON response.
       const delta = choice?.delta ?? choice?.message
+      if (observe && choice?.delta?.content?.trim()) observe('delta')
+      if (delta?.refusal) observe?.('refusal')
       if (delta) {
         const raw = fields.map((name) => delta[name]).find((value) => typeof value === 'string' && value)
         if (typeof raw === 'string') {

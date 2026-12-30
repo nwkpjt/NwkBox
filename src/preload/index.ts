@@ -14,7 +14,12 @@ const bridge: Bridge = {
     remove: method('providers.remove'),
   },
   secrets: { unlock: method('secrets.unlock'), remove: method('secrets.remove') },
-  models: { save: method('models.save'), remove: method('models.remove') },
+  models: {
+    save: method('models.save'),
+    remove: method('models.remove'),
+    probe: method('models.probe'),
+    cancelProbe: method('models.cancelProbe'),
+  },
   chats: {
     draft: method('chats.draft'),
     save: method('chats.save'),

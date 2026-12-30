@@ -1,4 +1,9 @@
 export type Support = 'yes' | 'no' | 'unknown'
+export type ProbeKind = 'textInput' | 'visionInput' | 'streaming' | 'reasoning'
+export interface ProbeResult {
+  support: Support
+  reason: 'verified' | 'unsupported' | 'inconclusive' | 'accepted'
+}
 export interface Capabilities {
   textInput?: Support
   visionInput?: Support
