@@ -91,6 +91,15 @@ async function launch() {
   await page.waitForLoadState('domcontentloaded')
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1366, 768))
 }
+async function applyAndCloseImmediately() {
+  // Request dismissal in the same task, before the save IPC can resolve.
+  await id('apply-params').evaluate((button) => {
+    if (!(button instanceof HTMLButtonElement) || button.disabled) throw Error('Apply is unavailable')
+    const drawer = button.closest('dialog')!
+    button.click()
+    drawer.requestClose()
+  })
+}
 async function shot(name: string) {
   const dir = process.env.NWKBOX_SCREENSHOTS ?? 'test-results/screenshots'
   mkdirSync(dir, { recursive: true })
@@ -337,6 +346,7 @@ test('desktop onboarding, streaming, persisted branches, IPC, files and recovery
   await id('timeout').fill('1')
   await id('apply-params').click()
   await page.keyboard.press('Escape')
+  await expect(id('apply-params')).toBeHidden()
   await id('composer').fill('timeout')
   await id('send').click()
   await expect(id('assistant').last()).toContainText('timed out')
@@ -479,8 +489,8 @@ test('provider cancellation, keyboard model switching and stopping a pending res
   await expect(id('composer')).toHaveValue('test message')
   await id('params').click()
   await id('effort').selectOption('high')
-  await id('apply-params').click()
-  await page.keyboard.press('Escape')
+  await applyAndCloseImmediately()
+  await expect(id('apply-params')).toBeHidden()
   await id('attach').setInputFiles({
     name: 'context.txt',
     mimeType: 'text/plain',
@@ -703,7 +713,7 @@ test('provider, preset and chat edits require an explicit discard and survive a 
     db.exec(
       "CREATE TRIGGER fail_params BEFORE UPDATE OF params ON chats BEGIN SELECT RAISE(ABORT,'write failure'); END",
     )
-    await id('apply-params').click()
+    await applyAndCloseImmediately()
     await expect(page.getByRole('dialog', { name: 'Error', exact: true })).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(id('maxTokens')).toHaveValue('1250')

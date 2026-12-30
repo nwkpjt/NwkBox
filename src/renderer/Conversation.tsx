@@ -209,6 +209,7 @@ function RequestDrawer({ input, close }: { input: Send; close: () => void }) {
   const [version, reset] = useState(0)
   const [showJson, setShowJson] = useState(false)
   const [saving, setSaving] = useState(false)
+  const pendingSave = useRef<{ closeAfterSave: boolean } | null>(null)
   const [saved, markSaved] = useState(false)
   const [result, setResult] = useState<{ preview?: Preview; problem?: Problem }>()
   const [updating, setUpdating] = useState(true)
@@ -230,10 +231,18 @@ function RequestDrawer({ input, close }: { input: Send; close: () => void }) {
       clearTimeout(timer)
     }
   }, [input, model, params, valid])
+  function requestClose() {
+    if (pendingSave.current) pendingSave.current.closeAfterSave = true
+    else leave(close)
+  }
   async function apply(next: Params) {
+    if (pendingSave.current) return
+    const pending = { closeAfterSave: false }
+    pendingSave.current = pending
     setSaving(true)
     try {
       if (await saveChat({ params: next })) {
+        if (pending.closeAfterSave) return close()
         if (next !== params) {
           change(next)
           reset((n) => n + 1)
@@ -241,11 +250,12 @@ function RequestDrawer({ input, close }: { input: Send; close: () => void }) {
         markSaved(true)
       }
     } finally {
+      pendingSave.current = null
       setSaving(false)
     }
   }
   return (
-    <Dialog title={t('Параметры чата', 'Chat parameters')} close={() => leave(close)} style="drawer">
+    <Dialog title={t('Параметры чата', 'Chat parameters')} close={requestClose} style="drawer">
       <div className="flow">
         {model && (
           <div className="preview-summary" aria-busy={valid && updating}>
