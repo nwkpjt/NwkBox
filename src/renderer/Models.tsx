@@ -36,6 +36,7 @@ export function Parameters({
     const parsed = parseExtra(extra)
     return parsed.ok ? undefined : parsed.reason
   })
+  const maxField = useWorkspace().state.providers.find((p) => p.id === model?.providerId)?.maxField
   const caps = { ...model?.api, ...model?.manual }
   const auto = t('Авто', 'Auto')
   const names = effortNames(t)
@@ -77,7 +78,7 @@ export function Parameters({
       numberInRange('maxTokens', caps.maxOutputTokens) && caps.maxOutputTokens
         ? caps.maxOutputTokens
         : 1_000_000_000,
-      model?.disabled.some((x) => x === 'max_tokens' || x === 'max_completion_tokens'),
+      maxField && model?.disabled.includes(maxField),
     ],
     ['timeout', t('Ожидание, с', 'Timeout, s'), 86400, false],
   ] as const

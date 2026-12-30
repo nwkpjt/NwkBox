@@ -535,7 +535,11 @@ test('chat controls show inherited settings and reset individual overrides witho
     const state = await api.app.state()
     if (!state.ok) throw Error('profile')
     const atlas = state.value.models.find((m) => m.apiId === 'Atlas')!
-    const saved = await api.models.save({ ...atlas, params: { temperature: 0.6, effort: 'low' } })
+    const saved = await api.models.save({
+      ...atlas,
+      disabled: ['max_completion_tokens'],
+      params: { temperature: 0.6, effort: 'low' },
+    })
     if (!saved.ok) throw Error(saved.error.kind)
   })
   await page.reload()
@@ -552,16 +556,18 @@ test('chat controls show inherited settings and reset individual overrides witho
   await composer.dispatchEvent('drop', { dataTransfer: transfer })
   await expect(composer).not.toHaveAttribute('data-drop')
   await expect(composer.locator('.file')).toContainText('outline.txt')
-  await id('composer').fill('Review the plan')
+  await expect(id('composer')).toHaveValue('')
   await id('new-chat').click()
   await expect(page.locator('.draft-mark')).toHaveCount(1)
   await page
     .locator('.chat-link button.grow')
     .filter({ has: page.locator('.draft-mark') })
     .click()
-  await expect(id('composer')).toHaveValue('Review the plan')
+  await expect(id('composer')).toHaveValue('')
+  await id('composer').fill('Review the plan')
   await expect(composer.locator('.file')).toContainText('outline.txt')
   await id('params').click()
+  await expect(id('maxTokens')).toBeEnabled()
   await expect(id('temperature')).toHaveAttribute('placeholder', '0.6')
   await expect(id('effort').locator('option:checked')).toHaveText('Default · Low')
   await id('temperature').fill('0')
@@ -655,6 +661,7 @@ test('document drafts, edits and focus survive navigation and validation', async
     await id('new-chat').click()
     await expect(id('composer')).toHaveValue('')
     await expect(file).toHaveCount(0)
+    await expect(page.locator('.draft-mark')).toHaveCount(1)
     await page.locator('.chat-link:not(.selected) button[title]').first().click()
   }
   await switchBack()

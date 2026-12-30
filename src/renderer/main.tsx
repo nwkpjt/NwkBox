@@ -202,7 +202,9 @@ function App() {
           <Welcome />
         ) : (
           <div className="workspace">
-            {!collapsed && <Sidebar collapse={() => collapse(true)} />}
+            {!collapsed && (
+              <Sidebar collapse={() => collapse(true)} hasDraft={(id) => Object.hasOwn(drafts, id)} />
+            )}
             <main className="main">
               {collapsed && (
                 <Icon

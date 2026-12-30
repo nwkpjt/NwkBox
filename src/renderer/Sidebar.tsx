@@ -66,7 +66,7 @@ function Results({ query }: { query: string }) {
   )
 }
 
-export function Sidebar({ collapse }: { collapse: () => void }) {
+export function Sidebar({ collapse, hasDraft }: { collapse: () => void; hasDraft: (id: string) => boolean }) {
   const t = useT()
   const { state, settings, check, chat, saveChat, refresh, confirm, newChat, openChat, setup } =
     useWorkspace()
@@ -102,7 +102,7 @@ export function Sidebar({ collapse }: { collapse: () => void }) {
         onClick={() => openChat(c.id)}
       >
         {c.pinned && <Pin aria-label={t('Закреплено', 'Pinned')} />}
-        {c.id !== chat?.id && c.draft && (
+        {c.id !== chat?.id && (c.draft || hasDraft(c.id)) && (
           <PencilLine className="draft-mark" aria-label={t('Черновик', 'Draft')} />
         )}
         <span>{c.title}</span>
