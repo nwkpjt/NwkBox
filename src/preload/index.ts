@@ -5,6 +5,7 @@ function method<K extends keyof Calls>(channel: K) {
   return (input: Calls[K][0]) => ipcRenderer.invoke(channel, input)
 }
 const bridge: Bridge = {
+  voice: {start:method('voice.start'),push:method('voice.push'),cancel:method('voice.cancel')},
   app: { state: method('app.state'), open: method('app.open') },
   settings: { save: method('settings.save') },
   providers: {

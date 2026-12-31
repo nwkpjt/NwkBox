@@ -37,8 +37,6 @@ app
       },
     })
     const contents = win.webContents
-    contents.session.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
-    contents.session.setPermissionCheckHandler(() => false)
     contents.setWindowOpenHandler(() => ({ action: 'deny' }))
     contents.on('will-navigate', (event) => event.preventDefault())
     contents.on('will-redirect', (event) => event.preventDefault())

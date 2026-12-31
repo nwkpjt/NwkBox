@@ -1,3 +1,4 @@
+import { VoiceLanguage } from './Voice'
 import { Wordmark } from './Brand'
 import { useState } from 'react'
 import {
@@ -69,6 +70,7 @@ export function Preferences({ tab, close }: { tab: Tab; close: () => void }) {
           {tab === 'interface' && (
             <>
               <Appearance />
+              <VoiceLanguage />
               <label>
                 {t('Отправить сообщение', 'Send message')}
                 <select

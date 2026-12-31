@@ -1173,9 +1173,10 @@ button .model-emblem svg {
 .composer .thinking.on {
   background: var(--active);
 }
-.composer :is(.attach-action, .web-toggle, .thinking):not([aria-pressed='true'], .on, :hover) {
+.composer :is(.attach-action, .web-toggle, .voice-toggle, .thinking):not([aria-pressed='true'], .on, :hover) {
   background: var(--rim);
 }
+.composer .voice-toggle,
 .composer .attach-action {
   color: var(--sub);
   padding: 8px;

@@ -1,3 +1,4 @@
+import { useVoice } from './Voice'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
 import {
@@ -599,6 +600,7 @@ export function Conversation({
   const [retryingDraft, setRetryingDraft] = useState(false)
   const draft = editing?.text ?? chat.draft
   const change = (text: string) => (editing ? edit({ ...editing, text }) : saveDraft(text))
+  const voice = useVoice(input, change, editing?.id, busy)
   const files = editing?.attachments ?? attachments
   function setFiles(next: Attachment[]) {
     if (editing)
@@ -743,7 +745,7 @@ export function Conversation({
     }
   }, [target, messages, chat.leaf, busy, extracting, editing])
   async function send(data: Send = payload) {
-    if (busy || extracting || (!data.retryId && emptyDocument)) return
+    if (voice.active || busy || extracting || (!data.retryId && emptyDocument)) return
     submit(true)
     fail(undefined)
     const result = await api.generation.start(data)
@@ -907,7 +909,7 @@ export function Conversation({
               m={m.id === update?.message.id ? update.message : m}
               siblings={siblings.get(m.parentId)!}
               branch={branch}
-              busy={busy || extracting || !!editing}
+              busy={voice.active || busy || extracting || !!editing}
               reload={reload}
               edit={() => beginEdit(m)}
               searchAgain={() => setWebDialog({ retryId: m.id, query: byId.get(m.parentId!)?.text })}
@@ -1047,6 +1049,7 @@ export function Conversation({
               ))}
             </div>
           )}
+          {voice.panel}
           <textarea
             id="composer"
             data-testid="composer"
@@ -1107,6 +1110,7 @@ export function Conversation({
                 disabled={submitting}
                 toggle={() => (searchEndpoint ? setWeb(undefined) : setWebDialog({}))}
               />
+              {voice.control}
               <Thinking locked={submitting} />
               {extracting && (
                 <button
@@ -1144,7 +1148,12 @@ export function Conversation({
                   title={sendLabel + ' · ' + (enter ? 'Enter' : 'Ctrl + Enter')}
                   aria-keyshortcuts={enter ? 'Enter Control+Enter' : 'Control+Enter'}
                   disabled={
-                    !model || busy || extracting || !!emptyDocument || (!draft.trim() && !files.length)
+                    !model ||
+                    voice.active ||
+                    busy ||
+                    extracting ||
+                    !!emptyDocument ||
+                    (!draft.trim() && !files.length)
                   }
                   onClick={() => send()}
                 >

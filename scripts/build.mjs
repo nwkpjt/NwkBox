@@ -1,11 +1,12 @@
 import { build } from 'esbuild'
 import { build as renderer } from 'vite'
-import { rmSync, mkdirSync, writeFileSync } from 'node:fs'
+import { cpSync, rmSync, mkdirSync, writeFileSync } from 'node:fs'
 import { createCanvas, loadImage } from '@napi-rs/canvas'
 import { resolve } from 'node:path'
 
 rmSync('dist', { recursive: true, force: true })
 mkdirSync('dist', { recursive: true })
+cpSync('assets/tinyasr', 'dist/tinyasr', { recursive: true })
 const icon = createCanvas(512, 512)
 // Frame the supplied monochrome SVG in the app palette for the window and both installers.
 const ctx = icon.getContext('2d')
@@ -25,7 +26,12 @@ ctx.roundRect(0, 0, 512, 512, 108)
 ctx.fill()
 writeFileSync('dist/icon.png', icon.toBuffer('image/png'))
 await build({
-  entryPoints: { main: 'src/main/index.ts', preload: 'src/preload/index.ts', worker: 'src/workers/index.ts' },
+  entryPoints: {
+    main: 'src/main/index.ts',
+    preload: 'src/preload/index.ts',
+    worker: 'src/workers/index.ts',
+    voice: 'src/workers/voice.ts',
+  },
   platform: 'node',
   target: 'node24',
   bundle: true,

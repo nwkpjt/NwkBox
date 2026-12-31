@@ -32,6 +32,12 @@ export type Update = { requestId: string; message: Message }
 export type SecretInput = { mode: SecretMode; credentials: Credentials; password?: string }
 export type Transfer = { id: string; title: string; count: number }
 export interface Calls {
+  'voice.start': [
+    { id: string; language: 'ru' | 'en' | 'uk'; download: boolean },
+    'ready' | 'download' | 'engine' | 'network',
+  ]
+  'voice.push': [{ id: string; pcm?: Float32Array }, string]
+  'voice.cancel': [string, void]
   'app.state': [void, Snapshot]
   'app.open': [string, void]
   'settings.save': [Settings, void]

@@ -1,0 +1,52 @@
+.dictation {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  color: var(--sub);
+  padding-inline-start: 10px;
+  font-size: var(--small);
+}
+.dictation > span:last-of-type {
+  flex: 1;
+  overflow-wrap: anywhere;
+  max-height: 3lh;
+  overflow: auto;
+}
+.sound {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 22px;
+}
+.sound i {
+  background: var(--on-active);
+  width: 3px;
+  height: 14px;
+  border-radius: 3px;
+  animation: sound-pulse 720ms ease-in-out infinite alternate;
+}
+.sound i:nth-child(2n) {
+  animation-delay: -490ms;
+  height: 19px;
+}
+.sound i:nth-child(3n) {
+  animation-delay: -260ms;
+  height: 10px;
+}
+.composer .voice-toggle[aria-pressed='true'] {
+  background: var(--active);
+  color: var(--on-active);
+}
+@keyframes sound-pulse {
+  from {
+    transform: scaleY(0.38);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sound i {
+    animation: none;
+  }
+}

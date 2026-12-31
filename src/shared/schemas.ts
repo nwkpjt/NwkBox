@@ -149,6 +149,7 @@ export const messageSchema = z.strictObject({
 export const settingsSchema = z.strictObject({
   searchEndpoint,
   lang: z.enum(['ru', 'en']),
+  voiceLanguage: z.enum(['ru', 'en', 'uk']).optional(),
   theme: z.enum(['light', 'dark', 'system']),
   onboarded: z.boolean(),
   send: z.enum(['enter', 'ctrl']),
@@ -224,6 +225,21 @@ const preview = z.strictObject({
 })
 const empty = z.void()
 export const schemas = {
+  'voice.start': [
+    z.strictObject({ id, language: z.enum(['ru', 'en', 'uk']), download: z.boolean() }),
+    z.enum(['ready', 'download', 'engine', 'network']),
+  ],
+  'voice.push': [
+    z.strictObject({
+      id,
+      pcm: z
+        .instanceof(Float32Array)
+        .refine((p) => p.length > 0 && p.length <= 8192 && p.every(Number.isFinite))
+        .optional(),
+    }),
+    z.string().max(1000000),
+  ],
+  'voice.cancel': [id, empty],
   'app.state': [empty, snapshot],
   'app.open': [z.url({ protocol: /^https?$/ }).max(4096), empty],
   'providers.save': [z.strictObject({ provider: providerSchema, secret: secret.optional() }), empty],

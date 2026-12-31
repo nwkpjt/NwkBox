@@ -9,6 +9,7 @@ import type { Secrets } from './secrets'
 import type { Calls, Result } from '../shared/ipc-contract'
 import type { Model, Problem, Send } from '../shared/types'
 import { schemas, modelSchema, messageSchema, problemSchema } from '../shared/schemas'
+import { Dictation } from './dictation'
 import { Generation, required } from './generation'
 import { extract, cancelExtraction } from './extract'
 
@@ -36,6 +37,7 @@ function checkFiles(input: Send) {
 
 export function register(win: BrowserWindow, entry: string, db: Store, secrets: Secrets, portable: boolean) {
   const contents = win.webContents
+  const voice = new Dictation(contents,entry)
   const gen = new Generation(db, secrets, ({ requestId, message }) => {
     if (!contents.isDestroyed() && contents.getURL() === entry)
       contents.send('generation.event', { requestId, message: messageSchema.parse(message) })
@@ -50,6 +52,7 @@ export function register(win: BrowserWindow, entry: string, db: Store, secrets: 
     }
   }
   function stop() {
+    voice.stop()
     stopProbes()
     cancelExtraction()
     gen.stop()
@@ -136,6 +139,9 @@ export function register(win: BrowserWindow, entry: string, db: Store, secrets: 
     if (connecting.size || probes.size) throw new ProviderError('busy', 'Connection')
   }
   const handlers: Handlers = {
+    'voice.start': input=>voice.start(input),
+    'voice.push': input=>voice.push(input),
+    'voice.cancel': id=>voice.stop(id),
     'app.state': () => {
       const state = db.state()
       for (const chat of state.chats) chat.draft = drafts.get(chat.id) ?? chat.draft

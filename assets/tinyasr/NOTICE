@@ -1,0 +1,8 @@
+TinyASR — https://github.com/dkaraush/tinyasr
+Unmodified web/tinyasr.wasm, commit c2e03f26442ab2e4b9e14c3919a85eede2f86d84
+SHA-256 feaf674f85b66ff80243397f3c10f103d5eef92ffae277490601ea45af2eb0e7
+The engine and the optional en-ru-uk.tzf speech model use the Apache License 2.0 (LICENSE).
+The models were trained primarily on YODAS v3 (ESPnet, CC BY 3.0).
+Source attribution https://huggingface.co/datasets/espnet/yodas3
+Silero VAD — https://github.com/snakers4/silero-vad (MIT, SILERO-LICENSE).
+No speech models are bundled. The optional downloads are pinned to the same commit.

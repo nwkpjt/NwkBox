@@ -130,6 +130,7 @@ export interface Message {
 export interface Settings {
   searchEndpoint?: string
   lang: 'ru' | 'en'
+  voiceLanguage?: 'ru' | 'en' | 'uk'
   theme: 'light' | 'dark' | 'system'
   onboarded: boolean
   send: 'enter' | 'ctrl'
