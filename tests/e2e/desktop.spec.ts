@@ -1533,6 +1533,12 @@ test('dictation requires download consent, remembers language and preserves the 
   await id('voice').click()
   await expect(id('voice-download')).toContainText('35 MB')
   await expect(id('voice-language')).toHaveValue('en')
+  await expect(id('voice-language')).toBeFocused()
+  expect(
+    await id('voice-download').evaluate(
+      (b) => b.clientWidth >= 180 && b.scrollHeight <= b.clientHeight && b.scrollWidth <= b.clientWidth,
+    ),
+  ).toBe(true)
   await id('voice-language').selectOption('uk')
   await expect(id('voice-language')).toHaveValue('uk')
   await page.keyboard.press('Escape')

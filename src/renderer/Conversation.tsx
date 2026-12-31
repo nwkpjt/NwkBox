@@ -1164,6 +1164,7 @@ export function Conversation({
           </div>
         </div>
       </section>
+      {voice.dialog}
       {panel === 'model' && <ModelPicker close={() => open(undefined)} />}
       {webDialog && (
         <WebDialog

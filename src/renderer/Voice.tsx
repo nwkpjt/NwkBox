@@ -13,6 +13,7 @@ export function VoiceLanguage() {
       {t('Язык диктовки', 'Dictation language')}
       <select
         data-testid="voice-language"
+        data-initial-focus
         value={state.settings.voiceLanguage ?? state.settings.lang}
         onChange={(e) => {
           const voiceLanguage = e.target.value
@@ -218,14 +219,14 @@ export function useVoice(
         {listening ? <Square fill="currentColor" /> : <Mic />}
       </Icon>
     ),
-    panel:
+    dialog:
       stage === 'consent' ? (
         <Dialog title={title} close={() => end()}>
           <div className="flow">
             <p>
               {t(
-                'TinyASR распознаёт речь на устройстве. Аудио не сохраняется. В чат попадёт только текст, который вы отправите.',
-                'TinyASR runs on your device. Audio is never saved. Only the text you send goes to the chat.',
+                'TinyASR работает на устройстве. Аудио не сохраняется. Текст появится в черновике.',
+                'TinyASR runs on your device. Audio is never saved. Text goes into your draft.',
               )}
             </p>
             <VoiceLanguage />
@@ -239,7 +240,9 @@ export function useVoice(
             </button>
           </div>
         </Dialog>
-      ) : active || error ? (
+      ) : null,
+    panel:
+      (active && stage !== 'consent') || error ? (
         <div className="dictation" data-testid="voice-panel">
           {listening && (
             <span className="sound" aria-hidden="true">
