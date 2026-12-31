@@ -1,8 +1,9 @@
 import { once } from 'node:events'
-import { createServer, type RequestListener, type Server } from 'node:http'
+import https from 'node:https'
+import { createServer, get, type RequestListener, type Server } from 'node:http'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { webSearch } from '../src/core/webSearch'
-import { searchQueryLimit, validSearchEndpoint, validSourceUrl } from '../src/shared/search'
+import { defaultSearch, searchQueryLimit, validSearchEndpoint, validSourceUrl } from '../src/shared/search'
 
 const idle = new AbortController().signal
 let server: Server | undefined
@@ -14,6 +15,26 @@ async function serve(handler: RequestListener) {
   const address = server.address()
   if (!address || typeof address === 'string') throw new Error('Missing address')
   return 'http://127.0.0.1:' + address.port
+}
+
+// Replace HTTPS at the socket boundary. Keep both API requests on loopback.
+async function publicApis(handler: RequestListener) {
+  const base = await serve(handler)
+  const calls: URL[] = []
+  vi.spyOn(https, 'get').mockImplementation((value, options, callback) => {
+    const url = new URL(value)
+    calls.push(url)
+    return get(
+      base + url.pathname + url.search,
+      {
+        agent: false,
+        signal: options.signal,
+        headers: options.headers,
+      },
+      callback,
+    )
+  })
+  return calls
 }
 
 afterEach(() => {
@@ -140,5 +161,140 @@ describe('web search', () => {
     await expect(
       webSearch(base, 'word', kind === 'aborted' ? controller.signal : idle),
     ).rejects.toMatchObject({ kind })
+  })
+})
+
+describe('built-in web search', () => {
+  const query = 'Что такое лёд & снег? #1'
+  const article = { key: 'Водяной_лёд', title: 'Водяной лёд', excerpt: '<span>Лёд</span> — вода' }
+  const result = {
+    url: 'https://example.org/snow',
+    title: [{ value: 'О ' }, { value: 'снеге', is_bold: true }],
+    extract: [{ value: 'Вода ' }, { value: '<b>в атмосфере</b>' }],
+  }
+
+  it('only accepts the two known built-in IDs', () => {
+    expect(validSearchEndpoint(defaultSearch)).toBe(true)
+    expect(validSearchEndpoint('mwmbl')).toBe(true)
+    expect(validSearchEndpoint('mwmbl+unknown')).toBe(false)
+    expect(validSourceUrl(defaultSearch)).toBe(false)
+  })
+
+  it('sends one UTF-8 query per selected API, strips markup and caps unique links', async () => {
+    const headers: unknown[] = []
+    const calls = await publicApis((req, res) => {
+      headers.push([req.method, req.headers.authorization, req.headers.cookie, req.headers.referer])
+      res.end(
+        JSON.stringify(
+          req.url?.startsWith('/search/')
+            ? [
+                null,
+                result,
+                { ...result, url: result.url + '#dup' },
+                ...Array.from({ length: 10 }, (_, i) => ({ ...result, url: result.url + i })),
+              ]
+            : { pages: [article] },
+        ),
+      )
+    })
+    const hits = await webSearch(defaultSearch, query, idle)
+    expect(hits).toHaveLength(5)
+    expect(hits[0]).toEqual({ url: result.url, title: 'О снеге', snippet: 'Вода в атмосфере' })
+    expect(hits[1]).toEqual({
+      url: 'https://ru.wikipedia.org/wiki/' + encodeURIComponent(article.key),
+      title: article.title,
+      snippet: 'Лёд — вода',
+    })
+    expect(hits[2].url).toBe(result.url + '0')
+    expect(calls.map((url) => url.href)).toEqual([
+      'https://api.mwmbl.org/search/?' + new URLSearchParams({ s: query }),
+      'https://ru.wikipedia.org/w/rest.php/v1/search/page?' + new URLSearchParams({ limit: '5', q: query }),
+    ])
+    expect(headers).toEqual(Array(2).fill(['GET', undefined, undefined, undefined]))
+  })
+
+  it('rejects non-web, local, credentialed and literal IP links from public search', async () => {
+    await publicApis((_, res) =>
+      res.end(
+        JSON.stringify([
+          { url: 'file:///private' },
+          { url: 'http://localhost.:8080/private' },
+          { url: 'http://127.1' },
+          { url: 'http://[::1]/' },
+          { url: 'https://user:password@example.org' },
+          { url: 'javascript:alert(1)' },
+        ]),
+      ),
+    )
+    await expect(webSearch('mwmbl', query, idle)).rejects.toMatchObject({ kind: 'search_empty' })
+  })
+
+  it('never adds a second recipient to a single-service search, even with no results', async () => {
+    const calls = await publicApis((_, res) => res.end('[]'))
+    await expect(webSearch('mwmbl', query, idle)).rejects.toMatchObject({ kind: 'search_empty' })
+    expect(calls.map((url) => url.hostname)).toEqual(['api.mwmbl.org'])
+  })
+
+  it('uses only the available answers and does not follow a blocked redirect', async () => {
+    const calls = await publicApis((req, res) => {
+      if (req.url?.startsWith('/search/')) res.writeHead(302, { location: '/blocked' }).end()
+      else res.end(JSON.stringify({ pages: [{ key: '//evil.example?q=1#x', title: 'Test' }] }))
+    })
+    const hits = await webSearch(defaultSearch, 'test', idle)
+    expect(calls).toHaveLength(2)
+    expect(hits[0].url).toBe('https://en.wikipedia.org/wiki/%2F%2Fevil.example%3Fq%3D1%23x')
+  })
+
+  it('keeps web links when the encyclopedia response is malformed', async () => {
+    await publicApis((req, res) => {
+      res.end(req.url?.startsWith('/search/') ? JSON.stringify([result]) : '<html>blocked</html>')
+    })
+    expect(await webSearch(defaultSearch, query, idle)).toMatchObject([{ url: result.url }])
+  })
+
+  it('ranks unique hosts with snippets before repeated sites and bare links', async () => {
+    const another = { ...result, url: 'https://example.net/post' }
+    await publicApis((_, res) =>
+      res.end(
+        JSON.stringify([
+          { url: 'https://missing.example/' },
+          result,
+          { ...result, url: result.url + '/2' },
+          another,
+        ]),
+      ),
+    )
+    expect((await webSearch('mwmbl', query, idle)).map((hit) => hit.url)).toEqual([
+      result.url,
+      another.url,
+      result.url + '/2',
+      'https://missing.example/',
+    ])
+  })
+
+  it('does not hide a failed search behind an empty response from the other service', async () => {
+    await publicApis((req, res) => {
+      if (req.url?.startsWith('/search/')) res.end('[]')
+      else res.writeHead(429).end('secret')
+    })
+    await expect(webSearch(defaultSearch, query, idle)).rejects.toMatchObject({
+      kind: 'search_failed',
+      detail: 'Search',
+    })
+  })
+
+  it('aborts both lookups without returning partial results', async () => {
+    const controller = new AbortController()
+    let open = 0
+    let closed = 0
+    await publicApis((_, res) => {
+      res.on('close', () => closed++)
+      res.write('[')
+      if (++open === 2) controller.abort()
+    })
+    await expect(webSearch(defaultSearch, query, controller.signal)).rejects.toMatchObject({
+      kind: 'aborted',
+    })
+    await vi.waitFor(() => expect(closed).toBe(2))
   })
 })

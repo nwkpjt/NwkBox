@@ -147,16 +147,16 @@ export function Feedback({ error }: { error?: Problem }) {
     bad_request: t('Проверьте параметры запроса.', 'Check request parameters.'),
     server: t('Ошибка провайдера. Повторите позже.', 'Provider error. Try again later.'),
     search_config: t(
-      'Проверьте адрес SearXNG и длину запроса (1–2000 знаков).',
-      'Check the SearXNG address and query length (1–2000 characters).',
+      'Проверьте настройки поиска и длину запроса (1–2000 знаков).',
+      'Check the search settings and query length (1–2000 characters).',
     ),
     search_empty: t(
       'Поиск не нашёл источников. Уточните запрос.',
       'No sources found. Try a more specific query.',
     ),
     search_failed: t(
-      'Поиск недоступен. Проверьте адрес и поддержку JSON в SearXNG.',
-      'Search unavailable. Check the SearXNG address and JSON support.',
+      'Поиск недоступен. Повторите позже или выберите другой сервис.',
+      'Search unavailable. Try again later or choose another service.',
     ),
     search_timeout: t('Поиск не ответил за 15 секунд.', 'Search timed out after 15 seconds.'),
     network: t('Проверьте адрес и соединение.', 'Check the URL and your connection.'),

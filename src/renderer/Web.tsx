@@ -1,10 +1,16 @@
 import { useState } from 'react'
 import { ArrowUpRight, Globe, X } from 'lucide-react'
 import type { SourceLink } from '../shared/types'
-import { validSearchEndpoint } from '../shared/search'
-import { Dialog, useT } from './ui'
+import { builtInSearch, defaultSearch, validSearchEndpoint } from '../shared/search'
+import { Dialog, useT, type Translate } from './ui'
 import { api, useWorkspace } from './workspace'
 import './web.css'
+
+function searchName(endpoint: string, t: Translate) {
+  if (endpoint === defaultSearch) return t('Mwmbl и Википедия', 'Mwmbl and Wikipedia')
+  if (endpoint === 'mwmbl') return 'Mwmbl'
+  return new URL(endpoint).host
+}
 
 export function WebButton({
   endpoint,
@@ -17,7 +23,7 @@ export function WebButton({
 }) {
   const t = useT()
   const label = endpoint
-    ? t('Отключить поиск', 'Disable web search') + ' · ' + new URL(endpoint).host
+    ? t('Отключить поиск', 'Disable web search') + ' · ' + searchName(endpoint, t)
     : t('Поиск в интернете', 'Search the web')
   return (
     <button
@@ -54,10 +60,13 @@ export function WebDialog({
 }) {
   const t = useT()
   const { state, settings } = useWorkspace()
-  const [url, edit] = useState(state.settings.searchEndpoint ?? '')
+  const saved = state.settings.searchEndpoint ?? defaultSearch
+  const [engine, setEngine] = useState(builtInSearch(saved) ? saved : 'searxng')
+  const [url, edit] = useState(builtInSearch(saved) ? '' : saved)
   const [saving, save] = useState(false)
-  const endpoint = url.trim()
-  const valid = validSearchEndpoint(endpoint)
+  const custom = engine === 'searxng'
+  const endpoint = custom ? url.trim() : engine
+  const valid = validSearchEndpoint(endpoint) && !(custom && builtInSearch(endpoint))
   return (
     <Dialog
       title={t('Поиск в интернете', 'Web search')}
@@ -78,33 +87,50 @@ export function WebDialog({
         }}
       >
         <label>
-          {t('Адрес сервера SearXNG', 'SearXNG server address')}
-          <input
+          {t('Где искать', 'Search with')}
+          <select
             data-initial-focus
-            data-testid="web-endpoint"
-            type="url"
-            value={url}
+            data-testid="web-engine"
+            value={engine}
             disabled={saving}
-            placeholder="https://search.example.org"
-            autoComplete="off"
-            spellCheck={false}
-            onChange={(e) => edit(e.target.value)}
-            aria-invalid={!!endpoint && !valid}
-          />
+            onChange={(e) => setEngine(e.target.value)}
+          >
+            <option value={defaultSearch}>{searchName(defaultSearch, t)}</option>
+            <option value="mwmbl">{t('Только Mwmbl', 'Mwmbl only')}</option>
+            <option value="searxng">{t('Свой сервер SearXNG', 'Custom SearXNG server')}</option>
+          </select>
         </label>
-        <small>
-          {t(
-            'Нужен сервер SearXNG с поддержкой JSON. Используйте HTTPS или локальный сервер.',
-            'Use a JSON-enabled SearXNG instance over HTTPS or on localhost.',
-          )}
-        </small>
-        {endpoint && !valid && (
-          <div role="alert" className="error">
-            {t(
-              'Укажите базовый адрес без ключа, параметров и пароля.',
-              'Enter a base URL without keys, parameters or passwords.',
+        {custom && (
+          <>
+            <label>
+              {t('Адрес сервера SearXNG', 'SearXNG server address')}
+              <input
+                data-testid="web-endpoint"
+                type="url"
+                value={url}
+                disabled={saving}
+                placeholder="https://search.example.org"
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(e) => edit(e.target.value)}
+                aria-invalid={!!endpoint && !valid}
+              />
+            </label>
+            <small>
+              {t(
+                'Нужен сервер SearXNG с поддержкой JSON. Используйте HTTPS или локальный сервер.',
+                'Use a JSON-enabled SearXNG instance over HTTPS or on localhost.',
+              )}
+            </small>
+            {endpoint && !valid && (
+              <div role="alert" className="error">
+                {t(
+                  'Укажите базовый адрес без ключа, параметров и пароля.',
+                  'Enter a base URL without keys, parameters or passwords.',
+                )}
+              </div>
             )}
-          </div>
+          </>
         )}
         {retry && (
           <div className="web-query" data-testid="web-query">
@@ -114,19 +140,21 @@ export function WebDialog({
         <div className="web-privacy">
           <Globe />
           <div>
+            <strong>{valid ? searchName(endpoint, t) : 'SearXNG'}</strong>{' '}
+            {t(endpoint === defaultSearch ? 'получат' : 'получит', 'will receive')}{' '}
             {retry
               ? t(
-                  'Сервер получит текст исходного сообщения. Повторный ответ модели может быть платным.',
-                  'The server will receive the original message text. The model may charge for a new answer.',
+                  'текст исходного сообщения. Повторный ответ модели может быть платным.',
+                  'the original message text. The model may charge for a new answer.',
                 )
               : t(
-                  'Сервер получит текст только следующего сообщения, до 2 000 знаков. Файлы и история останутся вне поиска.',
-                  'The server will receive only the next message text, up to 2,000 characters. Files and history stay out of the search.',
+                  'только текст следующего сообщения, до 2 000 знаков.',
+                  'only the next message text, up to 2,000 characters.',
                 )}
             <small>
               {t(
-                'Модель получит найденные фрагменты и ссылки.',
-                'The model receives search snippets and links.',
+                'Файлы и история в поиск не попадут. Модель получит найденные фрагменты и ссылки.',
+                'Files and chat history stay out of search. The model receives snippets and links.',
               )}
             </small>
           </div>

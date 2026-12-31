@@ -619,6 +619,7 @@ export function Conversation({
         return fail({ kind: 'attachment_invalid', detail: '' })
       edit({ ...message, attachments: result.value })
     } else edit(message)
+    setWeb(undefined)
     input.current?.focus()
   }
   const searchEndpoint =
@@ -748,8 +749,8 @@ export function Conversation({
     const result = await api.generation.start(data)
     if (result.ok) {
       setRequest(result.value.requestId)
+      setWeb(undefined)
       if (!data.retryId) {
-        if (data.searchEndpoint) setWeb(undefined)
         if (data.editId) edit(undefined)
         else attach([])
       }
