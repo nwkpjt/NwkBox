@@ -81,3 +81,66 @@ dialog.probe-sheet {
     max-width: 100%;
   }
 }
+
+.connection-summary {
+  justify-content: space-between;
+  gap: 4px;
+}
+.connection-summary .success {
+  margin-right: auto;
+}
+.connection-summary button {
+  color: var(--sub);
+  font-size: 13px;
+  padding-inline: 6px;
+}
+.catalog-entry .catalog-choice {
+  flex: 1;
+  text-align: left;
+  justify-content: flex-start;
+  padding-inline: 6px;
+  gap: 9px;
+}
+.choice-mark {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  border: 1px solid var(--outline);
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+}
+.catalog-choice[aria-pressed='true'] .choice-mark {
+  background: var(--accent);
+  color: light-dark(white, #211309);
+  border-color: transparent;
+}
+button .choice-mark svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2.6;
+}
+.first-chat button {
+  flex: none;
+}
+.first-chat {
+  position: sticky;
+  bottom: calc(-1 * var(--inset));
+  padding-block: 12px;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+@media (width < 441px) {
+  .catalog-entry .catalog-choice {
+    width: 100%;
+  }
+  .first-chat {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+@media (height < 460px), (width < 441px) {
+  .first-chat {
+    position: static;
+  }
+}

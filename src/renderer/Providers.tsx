@@ -2,7 +2,7 @@ import { Wordmark } from './Brand'
 import { blankModel } from './Models'
 import { ProviderModels } from './ProviderModels'
 import { useContext, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowRight, Check, PlugZap, Trash2 } from 'lucide-react'
+import { ArrowRight, Check, Pencil, PlugZap, RefreshCw, Trash2 } from 'lucide-react'
 import type { Provider, SecretMode, Problem } from '../shared/types'
 import type { SecretInput } from '../shared/ipc-contract'
 import { EditContext, useEditScope, useEditorState } from './edits'
@@ -196,6 +196,8 @@ function ProviderEditor({
   const [manual, setManual] = useState('')
   const [selected, setSelected] = useState('')
   const [saved, setSaved] = useState(false)
+  const [compact, setCompact] = useState(false)
+  const fields = useRef<HTMLFieldSetElement>(null)
   const [catalogRevision, refreshCatalog] = useState(0)
   const [empty, setEmpty] = useState(false)
   const providerName = p.name.trim() || suggestedName(p.baseUrl)
@@ -207,8 +209,10 @@ function ProviderEditor({
   const fetched = saved && !busy && !error && connected.has(p.id)
   const resultHeading = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
-    if (fetched) resultHeading.current?.scrollIntoView({ block: 'start' })
-  }, [fetched])
+    if (!fetched) return
+    resultHeading.current?.focus({ preventScroll: true })
+    resultHeading.current?.scrollIntoView({ block: compact ? 'nearest' : 'start' })
+  }, [fetched, compact])
   const models = state.models.filter((m) => m.providerId === p.id && !m.missing)
   const modelId = models.find((m) => m.id === selected)?.id ?? models[0]?.id
   const insecure =
@@ -282,7 +286,10 @@ function ProviderEditor({
         setConnecting(false)
         connection(p.id, test.ok)
         if (!test.ok) setError(test.error)
-        else setEmpty(test.value.length === 0)
+        else {
+          setEmpty(test.value.length === 0)
+          setCompact(onboarding && test.value.length > 0)
+        }
       }
       if (manualId) {
         const known = state.models.find((m) => m.providerId === p.id && m.apiId === manualId)
@@ -301,6 +308,7 @@ function ProviderEditor({
       setBusy(false)
     }
   }
+  const showCatalog = compact && !error && !!models.length
   const secretLabel = {
     none: t('Без ключа', 'No key'),
     locked: t('Хранилище закрыто', 'Vault locked'),
@@ -310,7 +318,7 @@ function ProviderEditor({
   }
   return (
     <>
-      <fieldset className="provider-fields" disabled={busy}>
+      <fieldset ref={fields} className="provider-fields" disabled={busy} hidden={showCatalog}>
         <label>
           {t('Название', 'Name')}
           <input
@@ -480,15 +488,38 @@ function ProviderEditor({
           </button>
         )}
       </fieldset>
-      <div className="row wrap">
+      <div className={showCatalog ? 'row wrap connection-summary' : 'row wrap'}>
+        {showCatalog && fetched && (
+          <div ref={resultHeading} className="row success" role="status" tabIndex={-1}>
+            <Check />
+            {t('Подключено', 'Connected')}
+          </div>
+        )}
+        {showCatalog && (
+          <button
+            data-testid="edit-connection"
+            disabled={busy}
+            onClick={() => {
+              setCompact(false)
+              requestAnimationFrame(() => fields.current?.querySelector('input')?.focus())
+            }}
+          >
+            <Pencil />
+            {t('Изменить', 'Edit connection')}
+          </button>
+        )}
         <button
           data-testid="connect"
-          className="primary"
+          className={showCatalog ? '' : 'primary'}
           disabled={busy || !providerName || !p.baseUrl.trim() || (insecure && !p.allowHttp)}
           onClick={() => submit(true)}
         >
-          <PlugZap />
-          {connecting ? t('Получение моделей…', 'Fetching models…') : t('Получить модели', 'Fetch models')}
+          {showCatalog ? <RefreshCw /> : <PlugZap />}
+          {connecting
+            ? t('Получение моделей…', 'Fetching models…')
+            : showCatalog
+              ? t('Обновить', 'Refresh')
+              : t('Получить модели', 'Fetch models')}
         </button>
         {connecting && (
           <button className="outline" data-testid="cancel-connect" onClick={() => api.providers.cancel(p.id)}>
@@ -502,8 +533,8 @@ function ProviderEditor({
         )}
       </div>
       <Feedback error={error} />
-      {saved && !busy && !error && (
-        <div ref={resultHeading} className="row success" role="status">
+      {!showCatalog && saved && !busy && !error && (
+        <div ref={resultHeading} className="row success" role="status" tabIndex={-1}>
           <Check />
           {empty
             ? models.length
@@ -532,18 +563,29 @@ function ProviderEditor({
           </button>
         </div>
       </details>
+      {models.length > 0 && (
+        <ProviderModels
+          key={catalogRevision}
+          models={models}
+          provider={current}
+          locked={busy || dirty}
+          choice={onboarding ? { id: modelId, select: setSelected } : undefined}
+        />
+      )}
       {onboarding && models.length > 0 && (
-        <>
-          <label>
-            {t('Модель', 'Model')}
-            <select data-testid="select-model" value={modelId} onChange={(e) => setSelected(e.target.value)}>
-              {models.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name}
-                </option>
-              ))}
-            </select>
-          </label>
+        <div className="first-chat row">
+          <select
+            aria-label={t('Модель для чата', 'Chat model')}
+            data-testid="select-model"
+            value={modelId}
+            onChange={(e) => setSelected(e.target.value)}
+          >
+            {models.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name || m.apiId}
+              </option>
+            ))}
+          </select>
           <button
             className="primary"
             disabled={busy}
@@ -553,10 +595,7 @@ function ProviderEditor({
             {t('Открыть чат', 'Open chat')}
             <ArrowRight />
           </button>
-        </>
-      )}
-      {models.length > 0 && (
-        <ProviderModels key={catalogRevision} models={models} provider={current} locked={busy || dirty} />
+        </div>
       )}
       {!busy && !onboarding && state.providers.some((x) => x.id === p.id) && (
         <div className="row wrap">

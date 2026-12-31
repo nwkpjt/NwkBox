@@ -358,7 +358,7 @@ kbd {
   overflow: auto;
   overscroll-behavior: contain;
 }
-.provider-fields {
+.provider-fields:not([hidden]) {
   display: flex;
   flex-direction: column;
   gap: inherit;
@@ -447,6 +447,15 @@ img {
 .wizard > .flow {
   padding: clamp(25px, 4.5vw, 72px);
   gap: 19px;
+}
+.wizard > .flow:has(.provider-fields) {
+  --inset: clamp(18px, 3vw, 36px);
+  padding: var(--inset);
+  gap: 14px;
+  scroll-padding-block: 16px 84px;
+}
+.wizard > .flow:has(.connection-summary) {
+  gap: 10px;
 }
 .wizard > .flow h1 {
   margin-top: auto;
@@ -1639,5 +1648,58 @@ button .model-emblem svg {
   }
   .composer > .row.spread > .row:first-child {
     gap: 3px;
+  }
+}
+
+dialog.model-picker {
+  width: min(520px, 95vw);
+}
+.model-picker > .flow {
+  padding: 18px 20px;
+  gap: 12px;
+}
+.model-filters {
+  gap: 6px;
+}
+.model-filters button {
+  font-size: var(--small);
+  padding: 7px 10px;
+  min-height: 31px;
+  background: var(--field);
+  color: var(--sub);
+  gap: 6px;
+}
+.model-filters button[aria-pressed='true'] {
+  background: var(--active);
+  color: var(--on-active);
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.model-filters button svg {
+  width: 15px;
+  height: 15px;
+}
+.choices .favorite {
+  fill: var(--accent);
+  color: var(--accent);
+}
+.choices .model-limit {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+@media (height < 500px), (width < 450px) {
+  .model-picker > .flow {
+    padding: 12px;
+    gap: 9px;
+  }
+  .model-picker .choices {
+    flex-shrink: 0;
+    overflow: visible;
+  }
+  .model-picker .choices button {
+    padding: 8px 5px;
+    gap: 6px;
+  }
+  .model-filters button {
+    padding-inline: 7px;
   }
 }

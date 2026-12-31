@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { Activity, ChevronLeft, ChevronRight, SlidersHorizontal, Square } from 'lucide-react'
+import { Activity, Check, ChevronLeft, ChevronRight, SlidersHorizontal, Square } from 'lucide-react'
 import type { Model, ProbeKind, ProbeResult, Problem, Provider } from '../shared/types'
 import { thinking } from '../shared/parameters'
 import { effortNames } from './effortNames'
@@ -17,10 +17,12 @@ export function ProviderModels({
   models,
   provider,
   locked,
+  choice,
 }: {
   models: Model[]
   provider: Provider
   locked: boolean
+  choice?: { id: string; select: (id: string) => void }
 }) {
   const t = useT()
   const [query, search] = useState('')
@@ -78,12 +80,28 @@ export function ProviderModels({
       )}
       {matches.slice(start, start + pageSize).map((m) => {
         const name = m.name || m.apiId
+        const label = (
+          <span className="catalog-name">
+            <strong title={name}>{name}</strong>
+            {name !== m.apiId && <small title={m.apiId}>{m.apiId}</small>}
+          </span>
+        )
         return (
           <div className="catalog-entry" key={m.id} data-testid="provider-model-row">
-            <div className="catalog-name">
-              <strong title={name}>{name}</strong>
-              {name !== m.apiId && <small title={m.apiId}>{m.apiId}</small>}
-            </div>
+            {choice ? (
+              <button
+                className="catalog-choice"
+                aria-pressed={choice.id === m.id}
+                onClick={() => choice.select(m.id)}
+              >
+                <span className="choice-mark" aria-hidden>
+                  {choice.id === m.id && <Check />}
+                </span>
+                {label}
+              </button>
+            ) : (
+              label
+            )}
             <div className="row">
               <button
                 data-testid="probe-model"

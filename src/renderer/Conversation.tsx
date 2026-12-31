@@ -4,8 +4,10 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpRight,
+  BrainCircuit,
   Check,
   ChevronDown,
+  Eye,
   FilePenLine,
   Layers,
   Paperclip,
@@ -25,15 +27,36 @@ import { WebButton, WebDialog } from './Web'
 import { Thinking } from './Thinking'
 import { Parameters } from './Models'
 
+function supportsVision(model: Model) {
+  return (model.manual.visionInput ?? model.api.visionInput) === 'yes'
+}
+
+function supportsReasoning(model: Model) {
+  if (model.disabled.includes('reasoning_effort')) return false
+  const status = model.manual.reasoning ?? model.api.reasoning
+  const levels = model.manual.reasoningEfforts ?? model.api.reasoningEfforts
+  return status === 'yes' || (status !== 'no' && !!levels?.some((level) => level.trim()))
+}
+
 function ModelPicker({ close }: { close: () => void }) {
   const t = useT()
   const { state, chat, saveChat, model, setup } = useWorkspace()
   const [term, search] = useState('')
+  const filters = [
+    { id: 'favorite', icon: Star, name: t('Избранное', 'Favorites'), match: (m: Model) => m.favorite },
+    { id: 'vision', icon: Eye, name: t('Зрение', 'Vision'), match: supportsVision },
+    { id: 'reasoning', icon: BrainCircuit, name: t('Мышление', 'Reasoning'), match: supportsReasoning },
+  ].filter((item) => state.models.some(item.match))
+  const [filterId, setFilter] = useState('')
+  const active = filters.find((item) => item.id === filterId)
   const providers = new Map(state.providers.map((p) => [p.id, p.name]))
+  const numbers = new Intl.NumberFormat(t('ru-RU', 'en-US'))
   const query = term.trim().toLowerCase()
   const options = state.models
-    .filter((x) =>
-      [x.name, x.apiId, x.group, providers.get(x.providerId)].join(' ').toLowerCase().includes(query),
+    .filter(
+      (x) =>
+        (!active || active.match(x)) &&
+        [x.name, x.apiId, x.group, providers.get(x.providerId)].join(' ').toLowerCase().includes(query),
     )
     .sort((a, b) => Number(b.favorite) - Number(a.favorite) || a.group.localeCompare(b.group))
   function choose(next: Model) {
@@ -44,7 +67,7 @@ function ModelPicker({ close }: { close: () => void }) {
   const searchBox = useRef<HTMLInputElement>(null)
   const hint = t('Поиск по модели, группе или провайдеру', 'Search model, group or provider')
   return (
-    <Dialog title={t('Выбор модели', 'Choose model')} close={close}>
+    <Dialog style="model-picker" title={t('Выбор модели', 'Choose model')} close={close}>
       <div className="flow">
         <input
           autoFocus
@@ -68,10 +91,30 @@ function ModelPicker({ close }: { close: () => void }) {
           }}
           onChange={(e) => search(e.target.value)}
         />
+        {filters.length > 0 && (
+          <div className="model-filters row wrap" role="group" aria-label={t('Фильтры', 'Filters')}>
+            {filters.map(({ id, icon: Glyph, name }) => (
+              <button
+                key={id}
+                aria-pressed={active?.id === id}
+                onClick={() => setFilter(active?.id === id ? '' : id)}
+              >
+                <Glyph aria-hidden />
+                {name}
+              </button>
+            ))}
+          </div>
+        )}
         <div
           className="choices"
           ref={list}
           onKeyDown={(event) => {
+            if (event.key === 'Home' || event.key === 'End') {
+              event.preventDefault()
+              const buttons = list.current?.querySelectorAll('button')
+              if (buttons?.length) buttons[event.key === 'Home' ? 0 : buttons.length - 1].focus()
+              return
+            }
             if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
             event.preventDefault()
             const button = (event.target as HTMLElement).closest('button')
@@ -84,7 +127,10 @@ function ModelPicker({ close }: { close: () => void }) {
           {!options.length && (
             <p role="status">
               {state.models.length
-                ? t('Совпадений нет. Измените запрос.', 'No matches. Try another search.')
+                ? t(
+                    'Совпадений нет. Измените запрос или фильтр.',
+                    'No matches. Try another search or filter.',
+                  )
                 : t('Добавьте модель в настройках.', 'Add a model in settings.')}
             </p>
           )}
@@ -95,15 +141,15 @@ function ModelPicker({ close }: { close: () => void }) {
               aria-current={model?.id === x.id}
               onClick={() => choose(x)}
             >
-              {x.favorite && <Star />}
+              {x.favorite && <Star aria-label={t('Избранное', 'Favorite')} className="favorite" />}
               <span>
                 {x.name || x.apiId}
                 <small>
                   {[
                     providers.get(x.providerId),
                     x.name && x.name !== x.apiId ? x.apiId : '',
-                    (x.manual.visionInput ?? x.api.visionInput) === 'yes' ? t('Изображения', 'Vision') : '',
-                    (x.manual.reasoning ?? x.api.reasoning) === 'yes' ? t('Рассуждения', 'Reasoning') : '',
+                    supportsVision(x) ? t('Зрение', 'Vision') : '',
+                    supportsReasoning(x) ? t('Мышление', 'Reasoning') : '',
                     x.group,
                     x.missing ? t('Нет в списке API', 'Not listed by API') : '',
                   ]
@@ -111,6 +157,11 @@ function ModelPicker({ close }: { close: () => void }) {
                     .join(' · ')}
                 </small>
               </span>
+              {!!(x.manual.contextWindow ?? x.api.contextWindow) && (
+                <small className="model-limit" title={t('Окно контекста', 'Context window')}>
+                  {numbers.format((x.manual.contextWindow ?? x.api.contextWindow)!)} {t('ток.', 'tokens')}
+                </small>
+              )}
               {model?.id === x.id && <Check aria-hidden />}
             </button>
           ))}
