@@ -213,6 +213,34 @@ describe('built-in web search', () => {
     expect(headers).toEqual(Array(2).fill(['GET', undefined, undefined, undefined]))
   })
 
+  it('prefers a topic in the question over unrelated titles sharing one word', async () => {
+    await publicApis((req, res) =>
+      res.end(
+        JSON.stringify(
+          req.url?.startsWith('/search/')
+            ? [{ ...result, title: [{ value: 'Радуга рукоделия' }] }]
+            : { pages: [{ key: 'Радуга', title: 'Радуга', excerpt: 'Оптическое явление' }] },
+        ),
+      ),
+    )
+    const hits = await webSearch(defaultSearch, 'Как образуется РАДУГА?', idle)
+    expect(hits.map((h) => h.title)).toEqual(['Радуга', 'Радуга рукоделия'])
+  })
+
+  it('promotes exact titles with evidence while keeping bare links last', async () => {
+    await publicApis((_, res) =>
+      res.end(
+        JSON.stringify([
+          { ...result, title: [{ value: 'PR lookup | Electron Releases' }] },
+          { ...result, url: 'https://release.example/', title: [{ value: 'Electron Releases' }] },
+          { url: 'https://other.example/', title: [{ value: 'Electron Releases' }] },
+        ]),
+      ),
+    )
+    const hits = await webSearch('mwmbl', 'electron releases', idle)
+    expect(hits.map((h) => h.url)).toEqual(['https://release.example/', result.url, 'https://other.example/'])
+  })
+
   it('rejects non-web, local, credentialed and literal IP links from public search', async () => {
     await publicApis((_, res) =>
       res.end(

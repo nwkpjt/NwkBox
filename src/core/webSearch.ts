@@ -30,6 +30,26 @@ function preferSnippets(a: WebSource, b: WebSource) {
   return Number(!!b.snippet) - Number(!!a.snippet)
 }
 
+// Rank only the final shortlist. Preserve source diversity and service order on ties.
+function rankTopics(hits: WebSource[], query: string) {
+  const words = (s: string) =>
+    s
+      .normalize('NFC')
+      .toLowerCase()
+      .replaceAll('\u0301', '')
+      .match(/[\p{L}\p{N}]+/gu)
+      ?.join(' ') ?? ''
+  const question = words(query)
+  function score(hit: WebSource) {
+    if (!hit.snippet) return 0
+    const title = words(hit.title)
+    if (title && title === question) return 3
+    if (title.length >= 5 && (' ' + question + ' ').includes(' ' + title + ' ')) return 2
+    return 1
+  }
+  return hits.sort((a, b) => score(b) - score(a))
+}
+
 function unique(items: WebSource[]): WebSource[] {
   const hits: WebSource[] = []
   const seen = new Set<string>()
@@ -153,7 +173,7 @@ async function search(endpoint: string, text: string, signal: AbortSignal) {
   }
   const url = new URL('https://api.mwmbl.org/search/')
   url.searchParams.set('s', text)
-  if (endpoint !== defaultSearch) return lookup('mwmbl', url, signal)
+  if (endpoint !== defaultSearch) return rankTopics(await lookup('mwmbl', url, signal), text)
 
   const lang = /\p{Script=Cyrillic}/u.test(text) ? 'ru' : 'en'
   const wiki = new URL('https://' + lang + '.wikipedia.org/w/rest.php/v1/search/page')
@@ -171,7 +191,7 @@ async function search(endpoint: string, text: string, signal: AbortSignal) {
   const hits = unique(ranked)
   if (!hits.length && (web.status === 'rejected' || encyclopedia.status === 'rejected'))
     throw new ProviderError('search_failed', 'Search')
-  return hits
+  return rankTopics(hits, text)
 }
 
 export async function webSearch(endpoint: string, query: string, signal: AbortSignal): Promise<WebSource[]> {
