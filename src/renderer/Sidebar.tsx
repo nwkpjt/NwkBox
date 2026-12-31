@@ -7,11 +7,12 @@ import {
   Folder,
   FolderPlus,
   FolderOpen,
+  MessageSquare,
   PencilLine,
   PanelLeftClose,
   Pin,
   Search,
-  Settings2,
+  Settings,
   Plus,
   Trash2,
   X,
@@ -107,8 +108,10 @@ export function Sidebar({ collapse, hasDraft }: { collapse: () => void; hasDraft
         onClick={() => openChat(c.id)}
       >
         {c.pinned && <Pin aria-label={t('Закреплено', 'Pinned')} />}
-        {c.id !== chat?.id && (c.draft || hasDraft(c.id)) && (
+        {c.id !== chat?.id && (c.draft || hasDraft(c.id)) ? (
           <PencilLine className="draft-mark" aria-label={t('Черновик', 'Draft')} />
+        ) : !c.pinned && (
+          <MessageSquare aria-hidden />
         )}
         <span>{c.title}</span>
       </button>
@@ -289,7 +292,7 @@ export function Sidebar({ collapse, hasDraft }: { collapse: () => void; hasDraft
           {t('Архив', 'Archive')}
         </button>
         <button data-testid="settings" aria-keyshortcuts="Control+," onClick={() => setup('providers')}>
-          <Settings2 />
+          <Settings />
           {t('Настройки', 'Settings')}
           <kbd aria-hidden>Ctrl ,</kbd>
         </button>

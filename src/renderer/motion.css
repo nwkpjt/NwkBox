@@ -70,6 +70,10 @@
   .empty-chat h1 {
     animation: reveal 190ms ease-out;
   }
+  summary::before {
+    transition: rotate var(--quick);
+  }
+  .jump-anchor,
   .thinking > span,
   .composer .file,
   .prose details[open] > .reasoning {

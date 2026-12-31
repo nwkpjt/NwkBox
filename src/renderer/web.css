@@ -39,25 +39,38 @@
   margin-top: 3px;
 }
 .web-links {
-  max-width: 560px;
+  max-width: 720px;
+}
+.source-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(248px, 100%), 1fr));
+  gap: 8px;
 }
 .web-links summary svg {
   vertical-align: -0.2em;
   margin-right: 6px;
 }
 .web-links button {
+  background: var(--field);
+  border: 1px solid var(--rim);
+  padding: 11px;
+  gap: 9px;
   width: 100%;
   text-align: left;
   justify-content: flex-start;
   font-size: 13px;
-  gap: 12px;
 }
 .web-links button span {
   flex: 1;
   overflow-wrap: anywhere;
 }
 .web-links button b {
-  min-width: 1.25em;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+  background: var(--active);
   text-align: center;
 }
 .web-searching {

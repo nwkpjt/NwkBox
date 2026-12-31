@@ -6,7 +6,8 @@ import { ArrowRight, Check, PlugZap, Trash2 } from 'lucide-react'
 import type { Provider, SecretMode, Problem } from '../shared/types'
 import type { SecretInput } from '../shared/ipc-contract'
 import { EditContext, useEditScope, useEditorState } from './edits'
-import { Blueprint, Feedback, useT } from './ui'
+import { StackArt } from './StackArt'
+import { Feedback, useT } from './ui'
 import { api, useWorkspace } from './workspace'
 
 export function Appearance() {
@@ -51,8 +52,8 @@ export function Welcome() {
       <section className="wizard">
         <aside className="cover">
           <Wordmark />
-          <Blueprint />
-          <small>Developed by NWK Project</small>
+          <StackArt />
+          <small>NWK Project</small>
         </aside>
         <div className="flow">
           <h1>

@@ -1410,3 +1410,20 @@ test('empty refresh keeps the saved catalog and a failed search setting never en
     db.close()
   }
 })
+
+test('jump to the latest message from history keeps the draft and keyboard focus', async () => {
+  await localChat()
+  await id('composer').fill(Array.from({ length: 60 }, (_, i) => 'Line ' + i).join('\n'))
+  await id('send').click()
+  await expect(id('assistant')).toContainText('Сначала')
+  await expect(id('stop')).toHaveCount(0)
+  await id('composer').fill('Unsent follow-up')
+  await expect(id('jump-latest')).toHaveCount(0)
+  await page.locator('.timeline').evaluate((el) => (el.scrollTop = 0))
+  await expect(id('jump-latest')).toHaveAccessibleName('Jump to latest message')
+  await id('jump-latest').press('Enter')
+  await expect(id('jump-latest')).toHaveCount(0)
+  await expect(id('assistant')).toBeInViewport()
+  await expect(id('composer')).toBeFocused()
+  await expect(id('composer')).toHaveValue('Unsent follow-up')
+})

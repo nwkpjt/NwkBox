@@ -1,11 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
 import {
+  ArrowDown,
   ArrowUp,
   ArrowUpRight,
   Check,
   ChevronDown,
   FilePenLine,
+  Layers,
   Paperclip,
   SlidersHorizontal,
   Square,
@@ -461,6 +463,7 @@ export function Conversation({
   const timeline = useRef<VirtuosoHandle>(null)
   const latest = useRef(0)
   const follow = useRef(true)
+  const [away, setAway] = useState(false)
   const active = update?.requestId ?? request
   const streaming = useMemo(() => messages.some((m) => m.status === 'streaming'), [messages])
   const pending = useMemo(() => messages.find((m) => m.unsaved), [messages])
@@ -701,14 +704,17 @@ export function Conversation({
           disabled={submitting}
           onClick={() => open('model')}
         >
-          <i
-            className={provider && connected.has(provider.id) ? 'online' : ''}
-            title={
-              provider && connected.has(provider.id)
-                ? t('Подключение проверено', 'Connection checked')
-                : t('Подключение не проверено', 'Connection not checked')
-            }
-          />
+          <span className="model-emblem">
+            <Layers aria-hidden />
+            <i
+              className={provider && connected.has(provider.id) ? 'online' : ''}
+              title={
+                provider && connected.has(provider.id)
+                  ? t('Подключение проверено', 'Connection checked')
+                  : t('Подключение не проверено', 'Connection not checked')
+              }
+            />
+          </span>
           <span>
             {model?.name || model?.apiId || t('Выберите модель', 'Choose model')}
             <small>
@@ -768,6 +774,7 @@ export function Conversation({
           followOutput="auto"
           atBottomStateChange={(atBottom) => {
             follow.current = atBottom
+            setAway(!atBottom)
           }}
           totalListHeightChanged={() => {
             if (follow.current) timeline.current?.scrollToIndex({ index: 'LAST', align: 'end' })
@@ -787,6 +794,21 @@ export function Conversation({
           )}
         />
       ) : null}
+      {away && chain.length > 0 && !loading && (
+        <div className="jump-anchor">
+          <Icon
+            label={t('К последнему сообщению', 'Jump to latest message')}
+            data-testid="jump-latest"
+            onClick={() => {
+              follow.current = true
+              timeline.current?.scrollToIndex({ index: 'LAST', align: 'end' })
+              input.current?.focus({ preventScroll: true })
+            }}
+          >
+            <ArrowDown />
+          </Icon>
+        </div>
+      )}
       <section className={'compose-wrap' + (empty ? ' starting' : '')}>
         {empty && (
           <div className="empty-chat">

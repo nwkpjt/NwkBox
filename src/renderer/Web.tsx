@@ -150,16 +150,18 @@ export function Sources({ links }: { links: SourceLink[] }) {
         <Globe size={15} />
         {t('Источники', 'Sources')} · {links.length}
       </summary>
-      {links.map(({ url, title }, i) => (
-        <button key={i} type="button" title={url} onClick={async () => check(await api.app.open(url))}>
-          <b>{i + 1}</b>
-          <span>
-            {title}
-            <small>{new URL(url).host}</small>
-          </span>
-          <ArrowUpRight />
-        </button>
-      ))}
+      <div className="source-list">
+        {links.map(({ url, title }, i) => (
+          <button key={i} type="button" title={url} onClick={async () => check(await api.app.open(url))}>
+            <b>{i + 1}</b>
+            <span>
+              {title}
+              <small>{new URL(url).host}</small>
+            </span>
+            <ArrowUpRight />
+          </button>
+        ))}
+      </div>
     </details>
   )
 }
