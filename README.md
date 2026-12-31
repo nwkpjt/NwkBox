@@ -2,7 +2,7 @@
 
 NwkBox is a powerful, customizable AI chat client designed for OpenAI-compatible APIs. Connect multiple providers, switch between models, fine-tune reasoning effort, configure vision and multimodal capabilities, and take control of your conversations in one intuitive workspace. Developed by NWK Project.
 
-Локальный desktop-клиент для Windows и Linux x64. Здесь идёт разработка после [первой беты](https://github.com/nwkpjt/NwkBox/releases/tag/v1.0.0-beta.1). Внутренняя версия пока остаётся **1.0.0**. Для диалога нужен сервер с API Chat Completions. Изучить интерфейс и открыть локальную историю можно без подключения. Интерфейс доступен на русском и английском.
+**[NwkBox 1.0.1](https://github.com/nwkpjt/NwkBox/releases/tag/v1.0.1)** — настольный клиент для Windows и Linux x64. Для диалога нужен сервер с API Chat Completions. Изучить интерфейс и открыть локальную историю можно без подключения. Интерфейс доступен на русском и английском.
 
 ![Новый чат в теме «Графит»](docs/screenshots/empty.png)
 
@@ -10,12 +10,14 @@ NwkBox is a powerful, customizable AI chat client designed for OpenAI-compatible
 
 ## Установка и обновление
 
-Скачайте установщик и SHA256SUMS из одного [выпуска](https://github.com/nwkpjt/NwkBox/releases/tag/v1.0.0-beta.1). Изменения из раздела «В разработке» в первую бету не входят. Для тестовых сборок из GitHub Actions используйте суммы из архива той же платформы и того же запуска. Сборки без цифровой подписи. Windows SmartScreen может показать предупреждение о неизвестном издателе.
+**При переходе с первой беты сохраните резервную копию профиля до запуска новой версии.** После обновления схемы истории прежнее приложение сможет работать только с исходной копией.
 
-- **Windows**. Проверьте хеш командой `Get-FileHash .\NwkBox-1.0.0-win-x64-setup.exe -Algorithm SHA256`. Запустите установщик и откройте NwkBox в меню «Пуск».
-- **Windows Portable**. Положите `NwkBox-1.0.0-win-x64-portable.exe` в доступную для записи папку и запустите. Проверьте и подтвердите расположение NwkBoxData рядом с EXE. Переносите этот каталог вместе с программой после её закрытия. Если каталог недоступен, выберите другую папку и запомните её.
-- **Linux Mint / Ubuntu**. В каталоге с дистрибутивами выполните `sha256sum --check --ignore-missing SHA256SUMS`. Установите через `sudo apt install ./NwkBox-1.0.0-linux-amd64.deb`. Запустите NwkBox из меню приложений.
-- **AppImage**. Выполните `chmod +x NwkBox-1.0.0-linux-x86_64.AppImage`, затем `./NwkBox-1.0.0-linux-x86_64.AppImage`. Если среда запрещает FUSE, используйте `APPIMAGE_EXTRACT_AND_RUN=1 ./NwkBox-1.0.0-linux-x86_64.AppImage`.
+Скачайте файл для своей системы и [SHA256SUMS](https://github.com/nwkpjt/NwkBox/releases/download/v1.0.1/SHA256SUMS) из [одного выпуска](https://github.com/nwkpjt/NwkBox/releases/tag/v1.0.1). Для тестовых сборок из GitHub Actions используйте суммы из архива той же платформы и того же запуска. Сборки без цифровой подписи. Windows SmartScreen может показать предупреждение о неизвестном издателе.
+
+- **Windows**. Проверьте хеш командой `Get-FileHash .\NwkBox-1.0.1-win-x64-setup.exe -Algorithm SHA256`. Запустите установщик и откройте NwkBox в меню «Пуск».
+- **Windows Portable**. Положите `NwkBox-1.0.1-win-x64-portable.exe` в доступную для записи папку и запустите. Проверьте и подтвердите расположение NwkBoxData рядом с EXE. Переносите этот каталог вместе с программой после её закрытия. Если каталог недоступен, выберите другую папку и запомните её.
+- **Linux Mint / Ubuntu**. В каталоге с дистрибутивами выполните `sha256sum --check --ignore-missing SHA256SUMS`. Установите через `sudo apt install ./NwkBox-1.0.1-linux-amd64.deb`. Запустите NwkBox из меню приложений.
+- **AppImage**. Выполните `chmod +x NwkBox-1.0.1-linux-x86_64.AppImage`, затем `./NwkBox-1.0.1-linux-x86_64.AppImage`. Если среда запрещает FUSE, используйте `APPIMAGE_EXTRACT_AND_RUN=1 ./NwkBox-1.0.1-linux-x86_64.AppImage`.
 
 Перед ручным обновлением сохраните резервную копию и закройте приложение. Обновите установку или замените только исполняемый файл portable/AppImage. После запуска проверьте историю. Сохраните предыдущий установщик до проверки результата.
 
