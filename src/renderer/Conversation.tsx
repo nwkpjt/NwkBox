@@ -26,49 +26,118 @@ import { useLeaveEditor } from './edits'
 import { WebButton, WebDialog } from './Web'
 import { Thinking } from './Thinking'
 import { Parameters } from './Models'
-
-function supportsVision(model: Model) {
-  return (model.manual.visionInput ?? model.api.visionInput) === 'yes'
-}
-
-function supportsReasoning(model: Model) {
-  if (model.disabled.includes('reasoning_effort')) return false
-  const status = model.manual.reasoning ?? model.api.reasoning
-  const levels = model.manual.reasoningEfforts ?? model.api.reasoningEfforts
-  return status === 'yes' || (status !== 'no' && !!levels?.some((level) => level.trim()))
-}
+import { indexModels, searchModels, type ModelFilter, type ModelOption } from './modelPicker'
 
 function ModelPicker({ close }: { close: () => void }) {
   const t = useT()
   const { state, chat, saveChat, model, setup } = useWorkspace()
   const [term, search] = useState('')
-  const filters = [
-    { id: 'favorite', icon: Star, name: t('Избранное', 'Favorites'), match: (m: Model) => m.favorite },
-    { id: 'vision', icon: Eye, name: t('Зрение', 'Vision'), match: supportsVision },
-    { id: 'reasoning', icon: BrainCircuit, name: t('Мышление', 'Reasoning'), match: supportsReasoning },
-  ].filter((item) => state.models.some(item.match))
-  const [filterId, setFilter] = useState('')
-  const active = filters.find((item) => item.id === filterId)
-  const providers = new Map(state.providers.map((p) => [p.id, p.name]))
-  const numbers = new Intl.NumberFormat(t('ru-RU', 'en-US'))
-  const query = term.trim().toLowerCase()
-  const options = state.models
-    .filter(
-      (x) =>
-        (!active || active.match(x)) &&
-        [x.name, x.apiId, x.group, providers.get(x.providerId)].join(' ').toLowerCase().includes(query),
-    )
-    .sort((a, b) => Number(b.favorite) - Number(a.favorite) || a.group.localeCompare(b.group))
+  const [filterId, setFilter] = useState<ModelFilter>()
+  const catalog = useMemo(() => indexModels(state.models, state.providers), [state.models, state.providers])
+  const filters = (
+    [
+      { id: 'favorite', icon: Star, name: t('Избранное', 'Favorites') },
+      { id: 'vision', icon: Eye, name: t('Зрение', 'Vision') },
+      { id: 'reasoning', icon: BrainCircuit, name: t('Мышление', 'Reasoning') },
+    ] as const
+  ).filter(({ id }) => catalog.some((entry) => entry[id]))
+  const active = filters.find((item) => item.id === filterId)?.id
+  const options = useMemo(() => searchModels(catalog, term, active), [catalog, term, active])
+  const locale = t('ru-RU', 'en-US')
+  const numbers = useMemo(() => new Intl.NumberFormat(locale), [locale])
+  const list = useRef<HTMLDivElement>(null)
+  const searchBox = useRef<HTMLInputElement>(null)
+  const virtualized = options.length > 64
+  const virtual = useRef<VirtuosoHandle>(null)
+  const pendingFocus = useRef<number | undefined>(undefined)
+  const [scrollParent, setScrollParent] = useState<HTMLElement>()
+  const hint = t('Поиск по модели, группе или провайдеру', 'Search model, group or provider')
+
+  useLayoutEffect(() => {
+    if (!virtualized) return
+    // Compact layouts scroll the dialog body instead of the choices alone.
+    const choices = list.current!
+    function updateParent() {
+      setScrollParent(getComputedStyle(choices).overflowY === 'visible' ? choices.parentElement! : choices)
+    }
+    updateParent()
+    window.addEventListener('resize', updateParent)
+    return () => window.removeEventListener('resize', updateParent)
+  }, [virtualized])
+  useLayoutEffect(() => {
+    pendingFocus.current = undefined
+    const scroller = scrollParent ?? list.current!
+    scroller.scrollTop = 0
+  }, [term, active, scrollParent])
+
   function choose(next: Model) {
     if (model?.id !== next.id) saveChat({ modelId: next.id })
     close()
   }
-  const list = useRef<HTMLDivElement>(null)
-  const searchBox = useRef<HTMLInputElement>(null)
-  const hint = t('Поиск по модели, группе или провайдеру', 'Search model, group or provider')
+  function focusOption(index: number) {
+    if (!options[index]) return
+    const button = list.current?.querySelector<HTMLButtonElement>(`button[data-index="${index}"]`)
+    if (button) button.focus()
+    else {
+      // Home and End can target a row outside the mounted range.
+      pendingFocus.current = index
+      // Scroll to an edge directly. Virtuoso retries scrollToIndex after measuring
+      // wrapped rows, which can override the next keyboard movement.
+      if (scrollParent && (index === 0 || index === options.length - 1)) {
+        scrollParent.scrollTop = index === 0 ? 0 : scrollParent.scrollHeight
+      } else virtual.current?.scrollToIndex({ index })
+    }
+  }
+  function renderOption(index: number, { model: x, provider, vision, reasoning }: ModelOption) {
+    const limit = x.manual.contextWindow ?? x.api.contextWindow
+    return (
+      <div key={x.id} role="listitem" aria-setsize={options.length} aria-posinset={index + 1}>
+        <button
+          data-index={index}
+          ref={(button) => {
+            if (button && pendingFocus.current === index) {
+              pendingFocus.current = undefined
+              button.focus()
+            }
+          }}
+          className={model?.id === x.id ? 'selected' : ''}
+          aria-current={model?.id === x.id}
+          onClick={() => choose(x)}
+        >
+          {x.favorite && <Star aria-label={t('Избранное', 'Favorite')} className="favorite" />}
+          <span>
+            {x.name || x.apiId}
+            <small>
+              {[
+                provider,
+                x.name && x.name !== x.apiId ? x.apiId : '',
+                vision ? t('Зрение', 'Vision') : '',
+                reasoning ? t('Мышление', 'Reasoning') : '',
+                x.group,
+                x.missing ? t('Нет в списке API', 'Not listed by API') : '',
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </small>
+          </span>
+          {!!limit && (
+            <small className="model-limit" title={t('Окно контекста', 'Context window')}>
+              {numbers.format(limit)} {t('ток.', 'tokens')}
+            </small>
+          )}
+          {model?.id === x.id && <Check aria-hidden />}
+        </button>
+      </div>
+    )
+  }
   return (
     <Dialog style="model-picker" title={t('Выбор модели', 'Choose model')} close={close}>
-      <div className="flow">
+      <div
+        className="flow"
+        onFocusCapture={() => {
+          pendingFocus.current = undefined
+        }}
+      >
         <input
           autoFocus
           ref={searchBox}
@@ -82,11 +151,11 @@ function ModelPicker({ close }: { close: () => void }) {
             if (event.key === 'Enter' && options.length) {
               // Closing restores focus to the trigger. Consume Enter before it can reopen the picker.
               event.preventDefault()
-              choose(options[0])
+              choose(options[0].model)
             }
             if (event.key === 'ArrowDown') {
               event.preventDefault()
-              list.current?.querySelector('button')?.focus()
+              focusOption(0)
             }
           }}
           onChange={(e) => search(e.target.value)}
@@ -96,8 +165,8 @@ function ModelPicker({ close }: { close: () => void }) {
             {filters.map(({ id, icon: Glyph, name }) => (
               <button
                 key={id}
-                aria-pressed={active?.id === id}
-                onClick={() => setFilter(active?.id === id ? '' : id)}
+                aria-pressed={active === id}
+                onClick={() => setFilter(active === id ? undefined : id)}
               >
                 <Glyph aria-hidden />
                 {name}
@@ -108,20 +177,36 @@ function ModelPicker({ close }: { close: () => void }) {
         <div
           className="choices"
           ref={list}
+          role={options.length ? 'list' : undefined}
           onKeyDown={(event) => {
-            if (event.key === 'Home' || event.key === 'End') {
-              event.preventDefault()
-              const buttons = list.current?.querySelectorAll('button')
-              if (buttons?.length) buttons[event.key === 'Home' ? 0 : buttons.length - 1].focus()
-              return
-            }
-            if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
-            event.preventDefault()
             const button = (event.target as HTMLElement).closest('button')
-            const next =
-              event.key === 'ArrowDown' ? button?.nextElementSibling : button?.previousElementSibling
-            if (next instanceof HTMLButtonElement) next.focus()
-            else if (event.key === 'ArrowUp') searchBox.current?.focus()
+            if (!button) return
+            const index = Number(button.dataset.index)
+            let next: number
+            switch (event.key) {
+              case 'Home':
+                next = 0
+                break
+              case 'End':
+                next = options.length - 1
+                break
+              case 'ArrowDown':
+                next = index + 1
+                break
+              case 'ArrowUp':
+                next = index - 1
+                break
+              case 'Tab':
+                if (!virtualized) return
+                next = index + (event.shiftKey ? -1 : 1)
+                if (!options[next]) return
+                break
+              default:
+                return
+            }
+            event.preventDefault()
+            if (next < 0) searchBox.current?.focus()
+            else focusOption(next)
           }}
         >
           {!options.length && (
@@ -134,39 +219,22 @@ function ModelPicker({ close }: { close: () => void }) {
                 : t('Добавьте модель в настройках.', 'Add a model in settings.')}
             </p>
           )}
-          {options.map((x) => (
-            <button
-              key={x.id}
-              className={model?.id === x.id ? 'selected' : ''}
-              aria-current={model?.id === x.id}
-              onClick={() => choose(x)}
-            >
-              {x.favorite && <Star aria-label={t('Избранное', 'Favorite')} className="favorite" />}
-              <span>
-                {x.name || x.apiId}
-                <small>
-                  {[
-                    providers.get(x.providerId),
-                    x.name && x.name !== x.apiId ? x.apiId : '',
-                    supportsVision(x) ? t('Зрение', 'Vision') : '',
-                    supportsReasoning(x) ? t('Мышление', 'Reasoning') : '',
-                    x.group,
-                    x.missing ? t('Нет в списке API', 'Not listed by API') : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </small>
-              </span>
-              {!!(x.manual.contextWindow ?? x.api.contextWindow) && (
-                <small className="model-limit" title={t('Окно контекста', 'Context window')}>
-                  {numbers.format((x.manual.contextWindow ?? x.api.contextWindow)!)} {t('ток.', 'tokens')}
-                </small>
+          {!virtualized
+            ? options.map((option, index) => renderOption(index, option))
+            : scrollParent && (
+                <Virtuoso
+                  ref={virtual}
+                  customScrollParent={scrollParent}
+                  data={options}
+                  defaultItemHeight={64}
+                  initialItemCount={12}
+                  increaseViewportBy={160}
+                  computeItemKey={(_, option) => option.model.id}
+                  itemContent={renderOption}
+                />
               )}
-              {model?.id === x.id && <Check aria-hidden />}
-            </button>
-          ))}
         </div>
-        {model && chat?.leaf && options.some((x) => x.providerId !== model.providerId) && (
+        {model && chat?.leaf && options.some((x) => x.model.providerId !== model.providerId) && (
           <small>
             {t(
               'При следующей отправке выбранный провайдер получит контекст этой ветки и вложения.',
