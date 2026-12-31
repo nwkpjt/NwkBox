@@ -750,6 +750,7 @@ export function Conversation({
       <header className="topbar">
         <button
           data-testid="model"
+          title={[model?.name || model?.apiId, provider?.name].filter(Boolean).join(' · ')}
           id="model"
           className="model"
           disabled={submitting}
@@ -777,6 +778,7 @@ export function Conversation({
         <div className="row">
           <select
             aria-label={t('Пресет', 'Preset')}
+            title={preset?.name ?? t('Без пресета', 'No preset')}
             value={chat.presetId ?? ''}
             onChange={(e) =>
               e.target.value === 'add'

@@ -835,12 +835,18 @@ dialog.drawer {
   min-height: 64px;
   padding: 6px 22px;
 }
+.topbar > .row {
+  flex-shrink: 0;
+  max-width: 65%;
+}
 .topbar .model {
   max-width: 45%;
   font-size: 15px;
   text-align: left;
 }
 .model small {
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-weight: 500;
   margin-top: 1px;
 }
@@ -906,6 +912,11 @@ button .model-emblem svg {
   grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   row-gap: 4px;
+}
+.readout .counter {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .readout meter {
   grid-column: 1 / -1;
@@ -1260,8 +1271,13 @@ button .model-emblem svg {
   .topbar .row {
     gap: 0;
   }
+  .topbar button.model {
+    padding-inline: 4px;
+    gap: 7px;
+  }
   .topbar select {
-    max-width: 114px;
+    padding-left: 5px;
+    max-width: 132px;
   }
   .bubble,
   .compose-wrap {
@@ -1341,6 +1357,7 @@ button .model-emblem svg {
     max-width: 100%;
   }
   .topbar .row {
+    max-width: 100%;
     width: 100%;
     justify-content: space-between;
   }
@@ -1614,10 +1631,6 @@ button .model-emblem svg {
   }
   .topbar select {
     max-width: 46%;
-    text-overflow: ellipsis;
-  }
-  .readout .counter {
-    overflow: hidden;
     text-overflow: ellipsis;
   }
   .topbar .context-control {

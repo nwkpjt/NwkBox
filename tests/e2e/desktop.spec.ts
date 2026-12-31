@@ -216,6 +216,19 @@ test('desktop onboarding, streaming, persisted branches, IPC, files and recovery
   await expect(id('thinking')).toContainText('Авто')
   await expect(id('params').locator('meter')).toHaveAttribute('max', '16384')
   await shot('empty')
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 530))
+  await expect(page.locator('.topbar select')).toHaveAttribute('title', 'Без пресета')
+  await expect(id('model')).toHaveAttribute('title', 'Atlas · Local API')
+  await expect
+    .poll(() =>
+      id('params').evaluate((el) => {
+        const counter = el.querySelector('.counter')!
+        const icon = el.querySelector('svg')!
+        return icon.getBoundingClientRect().left - counter.getBoundingClientRect().right
+      }),
+    )
+    .toBeGreaterThan(0)
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1366, 768))
   await id('thinking').click()
   const levels = page.getByRole('menuitemradio')
   await expect(levels).toHaveCount(3)
