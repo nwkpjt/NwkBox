@@ -37,12 +37,10 @@ export function WebButton({
       onClick={toggle}
     >
       <Globe />
-      {endpoint && (
-        <>
-          {t('Поиск', 'Search')}
-          <X size={14} />
-        </>
-      )}
+      <span className="web-caption" aria-hidden>
+        {t('Поиск', 'Search')}
+        <X size={14} />
+      </span>
     </button>
   )
 }

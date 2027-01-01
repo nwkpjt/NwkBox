@@ -13,6 +13,7 @@ import { docxFile, pdfFile } from '../fixtures/documents'
 const pageErrors: string[] = []
 const requests: Record<string, unknown>[] = []
 let emptyCatalog = false
+let appendReply: ((text: string, done?: boolean) => void) | undefined
 const queries: { query: string; authenticated: boolean }[] = []
 const server = createServer(async (req, res) => {
   if (req.url?.startsWith('/find/search?')) {
@@ -85,6 +86,14 @@ const server = createServer(async (req, res) => {
   }
   res.writeHead(200, { 'Content-Type': 'text/event-stream' })
   const send = (delta: object) => res.write('data: ' + JSON.stringify({ choices: [{ delta }] }) + '\n\n')
+  if (prompt === 'controlled stream') {
+    appendReply = (content, done) => {
+      send({ content })
+      if (done) res.end('data: [DONE]\n\n')
+    }
+    appendReply('**Start** [unfinished](https://example.org/)\n\n')
+    return
+  }
   send({ reasoning_content: 'Сравню варианты.' })
   send({ content: 'Сначала определим цель.' })
   if (typeof prompt === 'string' && prompt.includes('Fixture version 42'))
@@ -155,6 +164,7 @@ test.afterAll(() => {
 })
 test.beforeEach(() => {
   emptyCatalog = false
+  appendReply = undefined
   queries.length = 0
   requests.length = 0
   pageErrors.length = 0
@@ -435,6 +445,7 @@ test('desktop onboarding, streaming, persisted branches, IPC, files and recovery
   await page.locator('.hit:has(small)').focus()
   await page.keyboard.press('Enter')
   await expect(id('user').last()).toContainText('timeout')
+  await expect(id('user').last()).toHaveAttribute('data-highlight', 'true')
   await page.keyboard.press('Escape')
   await id('user').first().getByRole('button', { name: 'Next version' }).click()
   await expect(id('user').last()).toContainText('updated branch')
@@ -1506,6 +1517,72 @@ test('empty refresh keeps the saved catalog and a failed search setting never en
   } finally {
     db.close()
   }
+})
+
+test('stream follows growth, respects a reader above the end and resumes on demand', async () => {
+  await localChat()
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.evaluate(() => {
+    const animate = Element.prototype.animate
+    Element.prototype.animate = function (frames, options) {
+      const result = animate.call(this, frames, options)
+      if (result.id) this.setAttribute('data-last-motion', result.id)
+      return result
+    }
+  })
+  await page.getByRole('button', { name: 'Collapse', exact: true }).click()
+  const wrap = page.locator('.compose-wrap')
+  await expect(wrap).toHaveAttribute('data-last-motion', 'chat-move-x')
+  await id('composer').fill('controlled stream')
+  await id('composer').press('Enter')
+  await expect(wrap).toHaveAttribute('data-last-motion', 'chat-move-y')
+  const reply = id('assistant')
+  await expect(reply.locator('strong')).toHaveText('Start')
+  await expect(reply.locator('a')).toHaveCount(0)
+  const list = page.locator('.timeline')
+  const remaining = () => list.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)
+  const lines = Array.from({ length: 34 }, (_, i) => 'Paragraph ' + i + '\n\n').join('')
+  appendReply!(lines)
+  await expect(reply).toContainText('Paragraph 33')
+  await expect.poll(remaining).toBeLessThanOrEqual(6)
+  await expect(id('jump-latest')).toHaveCount(0)
+  await list.evaluate((el) => (el.scrollTop = 90))
+  await expect(id('jump-latest')).toBeVisible()
+  await id('composer').fill('Unsent note')
+  appendReply!(lines + 'Still streaming')
+  await expect(id('jump-latest')).toHaveAttribute('data-unread', 'true')
+  const textBounds = await reply.locator('.prose').boundingBox()
+  const arrow = await id('jump-latest').boundingBox()
+  expect(arrow!.x).toBeGreaterThan(textBounds!.x + textBounds!.width)
+  await expect(reply).toContainText('Still streaming')
+  await expect.poll(remaining).toBeGreaterThan(1800)
+  expect(await list.evaluate((el) => el.scrollTop)).toBeCloseTo(90, 0)
+  async function zoom(factor: number) {
+    await app.evaluate(({ BrowserWindow }, value) => {
+      BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(value)
+    }, factor)
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBeLessThan(1000)
+  }
+  await zoom(1.5)
+  await expect(id('jump-latest')).toBeVisible()
+  await expect.poll(remaining).toBeGreaterThan(1000)
+  await id('jump-latest').press('Enter')
+  await expect.poll(remaining).toBeLessThanOrEqual(6)
+  await expect(id('composer')).toBeFocused()
+  await expect(id('composer')).toHaveValue('Unsent note')
+  appendReply!('\n\n' + lines + 'Finished', true)
+  await expect(reply).toContainText('Finished')
+  await expect(id('stop')).toHaveCount(0)
+  await expect.poll(remaining).toBeLessThanOrEqual(6)
+  await expect(reply.locator('a')).toHaveAttribute('href', 'https://example.org/')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.getByRole('button', { name: 'Show sidebar' }).click()
+  await expect(wrap).toHaveAttribute('data-last-motion', 'chat-move-y')
+  await zoom(2)
+  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBeLessThan(740)
+  await expect.poll(remaining).toBeLessThanOrEqual(6)
+  await expect(id('jump-latest')).toHaveCount(0)
+  expect(pageErrors).toEqual([])
 })
 
 test('jump to the latest message from history keeps the draft and keyboard focus', async () => {

@@ -1,7 +1,7 @@
 import { Sources } from './Web'
 import { Globe } from 'lucide-react'
 import { Brand } from './Brand'
-import { Children, isValidElement, memo, useEffect, useRef, useState } from 'react'
+import { Children, isValidElement, memo, useDeferredValue, useEffect, useRef, useState } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
@@ -74,6 +74,46 @@ function Highlight({ children }: { children?: ReactNode }) {
     </div>
   )
 }
+// Never activate partial URLs, load images, or run syntax highlighting on a
+// growing answer. Keep the amount of Markdown parsed per update bounded.
+const LiveMarkdown = memo(function LiveMarkdown({ text }: { text: string }) {
+  return (
+    <Markdown
+      skipHtml
+      remarkPlugins={[gfm]}
+      components={{
+        a: ({ children }) => <span>{children}</span>,
+        img: ({ alt }) => <span>{alt}</span>,
+        table: ({ children }) => (
+          <div className="scroll">
+            <table>{children}</table>
+          </div>
+        ),
+        pre: ({ children }) => (
+          <div className="snippet">
+            <pre>{children}</pre>
+          </div>
+        ),
+      }}
+    >
+      {text}
+    </Markdown>
+  )
+})
+
+function LiveReply({ text }: { text: string }) {
+  const value = useDeferredValue(text)
+  const limit = 6000
+  if (value.length <= limit) return <LiveMarkdown text={value} />
+  const boundary = Math.max(0, value.lastIndexOf('\n\n', limit))
+  return (
+    <>
+      {boundary > 0 && <LiveMarkdown text={value.slice(0, boundary)} />}
+      <div className="plain">{value.slice(boundary ? boundary + 2 : 0)}</div>
+    </>
+  )
+}
+
 type CitationProps = {
   links?: SourceLink[]
   panel: RefObject<HTMLDetailsElement | null>
@@ -286,6 +326,7 @@ const MessageTime = memo(function MessageTime({
 export function Bubble({
   m,
   siblings,
+  highlighted,
   branch,
   edit,
   retry,
@@ -294,6 +335,7 @@ export function Bubble({
   busy,
 }: {
   m: Message
+  highlighted: boolean
   siblings: Message[]
   branch: (m: Message) => void
   edit: () => void
@@ -326,6 +368,7 @@ export function Bubble({
   return (
     <article
       data-testid={m.role}
+      data-highlight={highlighted || undefined}
       aria-label={user ? t('Вы', 'You') : m.model}
       className={'bubble ' + m.role + (m.excluded ? ' excluded' : '')}
     >
@@ -344,8 +387,10 @@ export function Bubble({
             <div className="plain reasoning">{m.reasoning}</div>
           </details>
         )}
-        {user || m.status === 'streaming' ? (
+        {user ? (
           <div className="plain">{m.text}</div>
+        ) : m.status === 'streaming' ? (
+          <LiveReply text={m.text} />
         ) : (
           <RichText text={m.text} links={m.sources} panel={sourcePanel} />
         )}

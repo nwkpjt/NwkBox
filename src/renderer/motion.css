@@ -156,3 +156,74 @@
     opacity: 1;
   }
 }
+
+/* Highlight a search destination without changing the measured row height. */
+.bubble[data-highlight] {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  box-shadow: inset 3px 0 var(--accent);
+  border-radius: 12px;
+}
+.jump-anchor button[data-unread]::after {
+  content: '';
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 9px;
+  height: 9px;
+  background: var(--accent);
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .bubble[data-highlight] {
+    animation: mark-hit 2400ms ease-out forwards;
+  }
+  .jump-anchor button[data-unread]::after {
+    animation: appear 190ms var(--settle);
+  }
+  .assistant:has(.message-status.streaming) .prose > :is(p, ul, ol, pre, blockquote) {
+    animation: ink-in 170ms ease-out;
+  }
+  .source-list,
+  .dictation {
+    animation: lift 175ms var(--settle);
+  }
+  .web-links button {
+    transition:
+      background-color var(--quick),
+      border-color var(--quick);
+  }
+  .web-links button svg {
+    transition: translate var(--quick);
+  }
+  .web-links button:is(:hover, :focus-visible) svg {
+    translate: 1px -1px;
+  }
+  .prose details:has(.reasoning)::details-content {
+    interpolate-size: allow-keywords;
+    overflow: clip;
+    block-size: 0;
+    transition:
+      block-size 200ms var(--settle),
+      content-visibility 200ms allow-discrete;
+  }
+  .prose details[open]:has(.reasoning)::details-content {
+    block-size: auto;
+  }
+}
+@keyframes mark-hit {
+  65% {
+    background: color-mix(in srgb, var(--accent) 9%, transparent);
+    box-shadow: inset 3px 0 var(--accent);
+  }
+  to {
+    background: transparent;
+    box-shadow: inset 3px 0 transparent;
+  }
+}
+@keyframes ink-in {
+  from {
+    opacity: 0.66;
+    translate: 0 2px;
+  }
+}

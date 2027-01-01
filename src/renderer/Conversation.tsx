@@ -1,3 +1,4 @@
+import { captureMove } from './motion'
 import { useVoice } from './Voice'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
@@ -583,8 +584,41 @@ export function Conversation({
   const file = useRef<HTMLInputElement>(null)
   const timeline = useRef<VirtuosoHandle>(null)
   const latest = useRef(0)
+  const dock = useRef<ReturnType<typeof captureMove>>(undefined)
   const follow = useRef(true)
+  const resizing = useRef<number | undefined>(undefined)
+  useEffect(() => {
+    // Chromium can emit a scroll at the old offset between a zoom change and
+    // Virtuoso's new measurements. Preserve the reader's intent across that frame.
+    function resize() {
+      if (resizing.current !== undefined) cancelAnimationFrame(resizing.current)
+      resizing.current = requestAnimationFrame(() => {
+        resizing.current = undefined
+        if (follow.current) timeline.current?.scrollToIndex({ index: 'LAST', align: 'end' })
+      })
+    }
+    window.addEventListener('resize', resize)
+    return () => {
+      window.removeEventListener('resize', resize)
+      if (resizing.current !== undefined) cancelAnimationFrame(resizing.current)
+    }
+  }, [])
   const [away, setAway] = useState(false)
+  const [unread, setUnread] = useState(false)
+  const [highlight, setHighlight] = useState<typeof target>(undefined)
+  useEffect(() => {
+    if (!highlight) return
+    const timer = setTimeout(() => setHighlight(undefined), 2400)
+    return () => clearTimeout(timer)
+  }, [highlight])
+  useEffect(() => {
+    if (update && !follow.current) setUnread(true)
+  }, [update])
+  function resume() {
+    follow.current = true
+    setAway(false)
+    setUnread(false)
+  }
   const active = update?.requestId ?? request
   const streaming = useMemo(() => messages.some((m) => m.status === 'streaming'), [messages])
   const pending = useMemo(() => messages.find((m) => m.unsaved), [messages])
@@ -653,6 +687,9 @@ export function Conversation({
     () =>
       api.generation.onEvent((event) => {
         if (event.message.chatId === chat.id && event.message.status !== 'streaming') {
+          // The live overlay disappears on completion. Keep its final text visible
+          // until the authoritative timeline (including any save failure) arrives.
+          setMessages((rows) => rows.map((m) => (m.id === event.message.id ? event.message : m)))
           setRequest(undefined)
           reload()
         }
@@ -695,15 +732,26 @@ export function Conversation({
     }
     return { byId, siblings }
   }, [messages])
+  // The new leaf and the timeline arrive over separate IPC calls. Do not
+  // flash the welcome screen between two messages in an existing chat.
+  const displayed = useRef<string>(undefined)
   const chain = useMemo(() => {
     const result: Message[] = []
     let node = chat.leaf ? byId.get(chat.leaf) : undefined
+    if (chat.leaf && !node && displayed.current) node = byId.get(displayed.current)
     while (node && result.length < byId.size) {
       result.push(node)
       node = node.parentId ? byId.get(node.parentId) : undefined
     }
     return result.reverse()
   }, [chat.leaf, byId])
+  useLayoutEffect(() => {
+    displayed.current = chain.at(-1)?.id
+    if (chain.length && dock.current) {
+      dock.current()
+      dock.current = undefined
+    }
+  }, [chain])
   function branch(m: Message) {
     let leaf = m
     const descendants = new Map(messages.map((x) => [x.parentId, x]))
@@ -742,6 +790,8 @@ export function Conversation({
       } else void navigate()
     } else if (index >= 0) {
       visited.current = target
+      if (index < chain.length - 1) follow.current = false
+      setHighlight(target)
       timeline.current?.scrollToIndex({ index, align: 'center' })
     }
   }, [target, messages, chat.leaf, busy, extracting, editing])
@@ -749,6 +799,9 @@ export function Conversation({
     if (voice.active || busy || extracting || (!data.retryId && emptyDocument)) return
     submit(true)
     fail(undefined)
+    const move = !chain.length
+      ? captureMove([input.current?.closest<HTMLElement>('.compose-wrap') ?? null], 'y', input.current)
+      : undefined
     const result = await api.generation.start(data)
     if (result.ok) {
       setRequest(result.value.requestId)
@@ -757,7 +810,8 @@ export function Conversation({
         if (data.editId) edit(undefined)
         else attach([])
       }
-      follow.current = true
+      dock.current = move
+      resume()
       await Promise.all([refresh(), reload()])
     } else if (result.error.kind === 'vision_confirmation') {
       confirm(
@@ -907,10 +961,24 @@ export function Conversation({
           ref={timeline}
           data={chain}
           initialTopMostItemIndex={{ index: chain.length - 1, align: 'end' }}
-          followOutput="auto"
-          atBottomStateChange={(atBottom) => {
-            follow.current = atBottom
-            setAway(!atBottom)
+          followOutput={away ? false : () => follow.current}
+          atBottomThreshold={6}
+          onWheel={(e) => {
+            if (e.deltaY < 0 && e.currentTarget.scrollTop > 0) follow.current = false
+          }}
+          onScroll={({ currentTarget: el }) => {
+            // A taller response can change "at bottom" before a scroll happens.
+            // Only an actual move away from the end should detach the reader.
+            if (resizing.current !== undefined && follow.current) return
+            if (el.scrollHeight - el.scrollTop - el.clientHeight <= 6) resume()
+            else {
+              follow.current = false
+              setAway(true)
+            }
+          }}
+          atBottomStateChange={(bottom) => {
+            if (bottom) resume()
+            else if (!follow.current) setAway(true)
           }}
           totalListHeightChanged={() => {
             if (follow.current) timeline.current?.scrollToIndex({ index: 'LAST', align: 'end' })
@@ -919,6 +987,7 @@ export function Conversation({
           itemContent={(_, m) => (
             <Bubble
               m={m.id === update?.message.id ? update.message : m}
+              highlighted={highlight?.messageId === m.id}
               siblings={siblings.get(m.parentId)!}
               branch={branch}
               busy={voice.active || busy || extracting || !!editing}
@@ -935,8 +1004,10 @@ export function Conversation({
           <Icon
             label={t('К последнему сообщению', 'Jump to latest message')}
             data-testid="jump-latest"
+            data-unread={unread || undefined}
+            aria-description={unread ? t('Есть продолжение ответа', 'New response content') : undefined}
             onClick={() => {
-              follow.current = true
+              resume()
               timeline.current?.scrollToIndex({ index: 'LAST', align: 'end' })
               input.current?.focus({ preventScroll: true })
             }}

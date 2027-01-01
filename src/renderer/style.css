@@ -1148,7 +1148,7 @@ button .model-emblem svg {
 .jump-anchor button.icon {
   position: absolute;
   bottom: 4px;
-  left: calc(50% - 18px);
+  right: max(16px, calc(50% - 462px));
   width: 36px;
   height: 36px;
   border-radius: 14px;
@@ -1210,7 +1210,7 @@ button .model-emblem svg {
   padding: 8px;
   border-radius: 15px;
 }
-.compose-actions :is(.voice-toggle, .attach-action, .web-toggle) svg:first-child {
+.compose-actions :is(.voice-toggle, .attach-action, .web-toggle) > svg:first-child {
   width: 19px;
   height: 19px;
 }
@@ -1227,11 +1227,12 @@ button .model-emblem svg {
   .send-actions {
     gap: 2px;
   }
-  .compose-actions .web-toggle[aria-pressed='true'] {
+  .compose-actions .web-toggle[aria-pressed='true'] .web-caption {
     font-size: 0;
+    margin: 0;
     gap: 0;
   }
-  .compose-actions .web-toggle svg + svg {
+  .compose-actions .web-caption svg {
     width: 12px;
   }
   .compose-actions .thinking {

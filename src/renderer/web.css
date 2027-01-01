@@ -1,17 +1,37 @@
 .web-toggle {
   color: var(--sub);
   padding: 8px;
-  gap: 6px;
+  gap: 0;
   font-size: var(--small);
   transition:
     background-color 150ms,
     color 150ms;
 }
+.web-caption {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 0;
+  overflow: clip;
+  white-space: nowrap;
+}
+.web-toggle[aria-pressed='true'] .web-caption {
+  width: auto;
+  margin-inline-start: 6px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .web-caption {
+    interpolate-size: allow-keywords;
+    transition:
+      width 180ms var(--settle),
+      margin-inline-start 180ms var(--settle);
+  }
+}
 .web-toggle[aria-pressed='true'] {
   background: var(--active);
   color: var(--on-active);
 }
-.web-toggle[aria-pressed='true'] svg:first-child {
+.web-toggle[aria-pressed='true'] > svg:first-child {
   animation: web-in 280ms ease-out;
 }
 @keyframes web-in {
@@ -144,7 +164,7 @@ span.web-searching svg {
 }
 @media (prefers-reduced-motion: reduce) {
   .web-toggle,
-  .web-toggle[aria-pressed='true'] svg:first-child,
+  .web-toggle[aria-pressed='true'] > svg:first-child,
   span.web-searching svg {
     animation: none;
     transition: none;
