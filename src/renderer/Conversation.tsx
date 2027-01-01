@@ -11,6 +11,7 @@ import {
   Eye,
   FilePenLine,
   Layers,
+  BookOpenText,
   Paperclip,
   SlidersHorizontal,
   Square,
@@ -20,7 +21,7 @@ import {
 import type { TimelineMessage, Update } from '../shared/ipc-contract'
 import type { Model, Message, Preview, Problem, Attachment, Send, Params } from '../shared/types'
 import { Bubble, FileChip } from './Transcript'
-import { StackArt } from './StackArt'
+import { ChatArt } from './StackArt'
 import { Dialog, Icon, Feedback, useT } from './ui'
 import { api, useWorkspace } from './workspace'
 import { useLeaveEditor } from './edits'
@@ -809,6 +810,12 @@ export function Conversation({
       : '≈ ' +
         total.toLocaleString(t('ru-RU', 'en-US')) +
         (preview?.limit ? ' / ' + preview.limit.toLocaleString(t('ru-RU', 'en-US')) : '')
+  const compactCount =
+    preview?.limit && total !== undefined
+      ? total > preview.limit
+        ? '>100%'
+        : Math.ceil((100 * total) / preview.limit) + '%'
+      : total?.toLocaleString(t('ru-RU', 'en-US'), { notation: 'compact' })
   const paramsLabel = t('Параметры чата', 'Chat parameters')
   const sendLabel = t('Отправить', 'Send')
   const enter = state.settings.send === 'enter'
@@ -847,24 +854,27 @@ export function Conversation({
           <ChevronDown />
         </button>
         <div className="row">
-          <select
-            aria-label={t('Пресет', 'Preset')}
-            title={preset?.name ?? t('Без пресета', 'No preset')}
-            value={chat.presetId ?? ''}
-            onChange={(e) =>
-              e.target.value === 'add'
-                ? setup('presets')
-                : saveChat({ presetId: e.target.value || undefined })
-            }
-          >
-            <option value="">{t('Без пресета', 'No preset')}</option>
-            {state.presets.map((x) => (
-              <option key={x.id} value={x.id}>
-                {x.name}
-              </option>
-            ))}
-            <option value="add">{t('Настроить…', 'Manage…')}</option>
-          </select>
+          <div className="chat-preset" data-selected={preset ? true : undefined}>
+            <BookOpenText aria-hidden />
+            <select
+              aria-label={t('Пресет', 'Preset')}
+              title={preset?.name ?? t('Без пресета', 'No preset')}
+              value={chat.presetId ?? ''}
+              onChange={(e) =>
+                e.target.value === 'add'
+                  ? setup('presets')
+                  : saveChat({ presetId: e.target.value || undefined })
+              }
+            >
+              <option value="">{t('Без пресета', 'No preset')}</option>
+              {state.presets.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.name}
+                </option>
+              ))}
+              <option value="add">{t('Настроить…', 'Manage…')}</option>
+            </select>
+          </div>
           <button
             data-testid="params"
             className={'context-control' + (over ? ' danger' : '')}
@@ -875,7 +885,9 @@ export function Conversation({
           >
             {count && (
               <span className="readout">
-                <span className="counter">{count}</span>
+                <span className="counter" data-compact={compactCount}>
+                  {count}
+                </span>
                 {preview?.limit && total !== undefined && (
                   <meter aria-hidden value={Math.min(preview.limit, total)} max={preview.limit} />
                 )}
@@ -936,7 +948,7 @@ export function Conversation({
       <section className={'compose-wrap' + (empty ? ' starting' : '')}>
         {empty && (
           <div className="empty-chat">
-            <StackArt />
+            <ChatArt />
             <h1>{model ? t('С чего начнём?', 'Where should we start?') : t('Новый чат', 'New chat')}</h1>
             {!model && (
               <button
@@ -1081,7 +1093,7 @@ export function Conversation({
               }
             }}
           />
-          <div className="row spread">
+          <div className="row spread compose-actions">
             <div className="row">
               <input
                 data-testid="attach"
@@ -1110,7 +1122,6 @@ export function Conversation({
                 disabled={submitting}
                 toggle={() => (searchEndpoint ? setWeb(undefined) : setWebDialog({}))}
               />
-              {voice.control}
               <Thinking locked={submitting} />
               {extracting && (
                 <button
@@ -1130,7 +1141,8 @@ export function Conversation({
                 </button>
               )}
             </div>
-            <div className="row">
+            <div className="row send-actions">
+              {voice.control}
               {active ? (
                 <Icon
                   className="primary icon"

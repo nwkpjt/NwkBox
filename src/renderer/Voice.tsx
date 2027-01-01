@@ -59,6 +59,7 @@ export function useVoice(
   const [preview, show] = useState('')
   const [error, fail] = useState('')
   const session = useRef<Recording | undefined>(undefined)
+  const meter = useRef<HTMLSpanElement>(null)
   const live = useRef<HTMLSpanElement>(null)
   useLayoutEffect(() => {
     if (live.current) live.current.scrollTop = live.current.scrollHeight
@@ -171,6 +172,19 @@ export function useVoice(
       let queue = Promise.resolve()
       node.port.onmessage = ({ data }: MessageEvent<Float32Array | null>) => {
         if (!current()) return
+        if (data && meter.current) {
+          // Reuse the existing PCM block, without a second audio graph or a React render.
+          const bars = meter.current.children
+          const step = Math.ceil(data.length / bars.length)
+          for (let i = 0; i < bars.length; i++) {
+            let peak = 0
+            for (let j = i * step; j < Math.min(data.length, (i + 1) * step); j++)
+              peak = Math.max(peak, Math.abs(data[j]))
+            const bar = bars.item(i)
+            if (bar instanceof HTMLElement)
+              bar.style.setProperty('--level', String(Math.min(1, 0.15 + Math.sqrt(peak) * 1.65)))
+          }
+        }
         if (!data) release(s)
         if (++pending > 32) return end(engineError)
         queue = queue
@@ -245,7 +259,7 @@ export function useVoice(
       (active && stage !== 'consent') || error ? (
         <div className="dictation" data-testid="voice-panel">
           {listening && (
-            <span className="sound" aria-hidden="true">
+            <span ref={meter} className="sound" aria-hidden="true">
               <i />
               <i />
               <i />

@@ -2,8 +2,11 @@
   display: flex;
   gap: 10px;
   align-items: center;
-  color: var(--sub);
-  padding-inline-start: 10px;
+  color: var(--ink);
+  padding: 3px 4px 3px 12px;
+  background: var(--field);
+  border-radius: 15px;
+  margin-bottom: 6px;
   font-size: var(--small);
 }
 .dictation > span:last-of-type {
@@ -21,32 +24,16 @@
 .sound i {
   background: var(--on-active);
   width: 3px;
-  height: 14px;
+  height: 20px;
   border-radius: 3px;
-  animation: sound-pulse 720ms ease-in-out infinite alternate;
+  transform: scaleY(var(--level, 0.15));
 }
-.sound i:nth-child(2n) {
-  animation-delay: -490ms;
-  height: 19px;
-}
-.sound i:nth-child(3n) {
-  animation-delay: -260ms;
-  height: 10px;
+@media (prefers-reduced-motion: no-preference) {
+  .sound i {
+    transition: transform 125ms ease-out;
+  }
 }
 .composer .voice-toggle[aria-pressed='true'] {
   background: var(--active);
   color: var(--on-active);
-}
-@keyframes sound-pulse {
-  from {
-    transform: scaleY(0.38);
-  }
-  to {
-    transform: scaleY(1);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .sound i {
-    animation: none;
-  }
 }

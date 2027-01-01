@@ -84,3 +84,36 @@ export const StackArt = memo(function StackArt() {
     </svg>
   )
 })
+
+// Offset traces repeat the bevel of the stack. Only the short highlights move on entry.
+export const ChatArt = memo(function ChatArt() {
+  return (
+    <div className="chat-art" aria-hidden>
+      <svg className="traces" viewBox="0 0 760 180" fill="none" stroke="currentColor">
+        <defs>
+          <path id="trace" d="M0 94 H104 Q119 94 132 87 L171 66 Q184 59 199 59 H238 Q253 59 267 66 L321 95" />
+          <g id="paths">
+            <use href="#trace" y="-22" opacity=".26" />
+            <use href="#trace" y="-11" opacity=".5" />
+            <use href="#trace" />
+            <use href="#trace" y="11" opacity=".6" />
+            <use href="#trace" y="22" opacity=".34" />
+            <path
+              d="M0 127H127 Q140 127 153 120L189 101 Q203 94 217 94H236 Q249 94 261 100L320 131"
+              opacity=".6"
+            />
+            <circle cx="239" cy="59" r="3" fill="currentColor" />
+            <circle cx="155" cy="97" r="2" fill="currentColor" />
+          </g>
+        </defs>
+        <use href="#paths" />
+        <use href="#paths" transform="translate(760 180) rotate(180)" />
+        <g className="trace-light" strokeLinecap="round" strokeDasharray="29 340" strokeDashoffset="-205">
+          <use href="#trace" />
+          <use href="#trace" transform="translate(760 180) rotate(180)" />
+        </g>
+      </svg>
+      <StackArt />
+    </div>
+  )
+})

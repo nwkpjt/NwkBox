@@ -1,15 +1,15 @@
 import { Sources } from './Web'
 import { Globe } from 'lucide-react'
 import { Brand } from './Brand'
-import { isValidElement, memo, useEffect, useState } from 'react'
-import type { ReactNode } from 'react'
+import { Children, isValidElement, memo, useEffect, useRef, useState } from 'react'
+import type { ReactNode, RefObject } from 'react'
 import Markdown from 'react-markdown'
 import gfm from 'remark-gfm'
 import math from 'remark-math'
 import katex from 'rehype-katex'
 import 'katex/dist/katex.min.css'
 import { ChevronLeft, ChevronRight, Eye, EyeOff, Image, Paperclip, Pencil, RotateCw } from 'lucide-react'
-import type { Message, Attachment, Problem } from '../shared/types'
+import type { Message, Attachment, Problem, SourceLink } from '../shared/types'
 import { CopyText, Dialog, Feedback, Icon, useT } from './ui'
 import { api, useWorkspace } from './workspace'
 
@@ -74,13 +74,58 @@ function Highlight({ children }: { children?: ReactNode }) {
     </div>
   )
 }
-const RichText = memo(function RichText({ text }: { text: string }) {
+type CitationProps = {
+  links?: SourceLink[]
+  panel: RefObject<HTMLDetailsElement | null>
+}
+const RichText = memo(function RichText({ text, links, panel }: { text: string } & CitationProps) {
+  const t = useT()
+  // Match text nodes only. Leave Markdown links, math, inline code and fenced code intact.
+  function citations(children: ReactNode) {
+    if (!links?.length) return children
+    return Children.map(children, (child) => {
+      if (typeof child !== 'string' || !child.includes('[')) return child
+      const result: ReactNode[] = []
+      let cursor = 0
+      for (const match of child.matchAll(/(?<![\p{L}\p{N}_])\[([1-5])\]/gu)) {
+        const number = Number(match[1])
+        const link = links?.[number - 1]
+        if (!link) continue
+        const label =
+          t('Источник', 'Source') + ' ' + number + ' · ' + link.title + ' · ' + new URL(link.url).host
+        result.push(
+          child.slice(cursor, match.index),
+          <button
+            key={match.index}
+            type="button"
+            className="citation"
+            aria-label={label}
+            title={label}
+            onClick={() => {
+              const el = panel.current
+              if (!el) return
+              el.open = true
+              el.querySelectorAll('button')[number - 1]?.focus()
+            }}
+          >
+            {number}
+          </button>,
+        )
+        cursor = match.index + match[0].length
+      }
+      result.push(child.slice(cursor))
+      return result
+    })
+  }
   return (
     <Markdown
       skipHtml
       remarkPlugins={[gfm, math]}
       rehypePlugins={[[katex, { trust: false, maxSize: 40, maxExpand: 500 }]]}
       components={{
+        p: ({ children }) => <p>{citations(children)}</p>,
+        li: ({ children, className }) => <li className={className}>{citations(children)}</li>,
+        td: ({ children, style }) => <td style={style}>{citations(children)}</td>,
         img: ({ alt }) => <span>{alt}</span>,
         a: ({ href, children }) =>
           href && /^https?:\/\//i.test(href) ? (
@@ -223,9 +268,14 @@ const MessageTime = memo(function MessageTime({
   const minutes = Math.trunc((date.getTime() - now) / 60000)
   const unit = Math.abs(minutes) >= 1440 ? 'day' : Math.abs(minutes) >= 60 ? 'hour' : 'minute'
   const divisor = { day: 1440, hour: 60, minute: 1 }[unit]
-  const time = relative
-    ? new Intl.RelativeTimeFormat(lang, { numeric: 'auto' }).format(Math.trunc(minutes / divisor), unit)
-    : date.toLocaleString(lang, { dateStyle: 'short', timeStyle: 'short' })
+  const time =
+    relative && !minutes
+      ? lang === 'ru'
+        ? 'сейчас'
+        : 'now'
+      : relative
+        ? new Intl.RelativeTimeFormat(lang, { numeric: 'auto' }).format(Math.trunc(minutes / divisor), unit)
+        : date.toLocaleString(lang, { dateStyle: 'short', timeStyle: 'short' })
   return (
     <time dateTime={value} title={date.toLocaleString(lang)}>
       {time}
@@ -254,6 +304,7 @@ export function Bubble({
 }) {
   const { state, check, model, refresh, confirm } = useWorkspace()
   const t = useT()
+  const sourcePanel = useRef<HTMLDetailsElement>(null)
   const index = siblings.findIndex((x) => x.id === m.id)
   const user = m.role === 'user'
   // Messages store the provider name, not its ID. Don't mutate a different
@@ -296,7 +347,7 @@ export function Bubble({
         {user || m.status === 'streaming' ? (
           <div className="plain">{m.text}</div>
         ) : (
-          <RichText text={m.text} />
+          <RichText text={m.text} links={m.sources} panel={sourcePanel} />
         )}
         {!!m.attachments.length && (
           <div className="row wrap">
@@ -308,7 +359,7 @@ export function Bubble({
         {!user &&
           m.sources &&
           (m.sources.length ? (
-            <Sources links={m.sources} />
+            <Sources links={m.sources} panel={sourcePanel} />
           ) : m.status === 'streaming' ? (
             <span className="web-searching" data-testid="web-searching" role="status">
               <Globe size={16} />

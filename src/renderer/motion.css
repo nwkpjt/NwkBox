@@ -134,3 +134,25 @@
     translate: 0 -3px;
   }
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .trace-light {
+    animation: trace-arrive 850ms var(--settle) both;
+  }
+  .traces {
+    animation: reveal 440ms ease-out;
+  }
+  .compose-actions button:hover:enabled > svg:first-child {
+    scale: 1.08;
+  }
+}
+@keyframes trace-arrive {
+  from {
+    stroke-dashoffset: -20;
+    opacity: 0;
+  }
+  to {
+    stroke-dashoffset: -205;
+    opacity: 1;
+  }
+}

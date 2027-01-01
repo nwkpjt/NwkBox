@@ -41,20 +41,66 @@
 }
 .web-links {
   max-width: 720px;
+  margin-block: 14px 4px;
+}
+.prose .web-links summary {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  border-radius: 12px;
+  background: var(--field);
+  padding: 6px 10px;
+  color: var(--ink);
+  font-size: 12px;
+}
+.web-links summary::before {
+  order: 1;
+  margin: 0 3px;
+}
+.source-count {
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+}
+.prose .citation {
+  display: inline-grid;
+  place-items: center;
+  padding: 0 5px;
+  min-width: 21px;
+  height: 21px;
+  min-height: 0;
+  border-radius: 7px;
+  vertical-align: 0.16em;
+  background: var(--active);
+  color: var(--on-active);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 750;
+}
+.prose .citation:enabled:hover {
+  background: var(--accent);
+  color: light-dark(white, #211309);
+}
+.web-links button:focus {
+  border-color: var(--accent);
+  background: var(--active);
+}
+.web-links button:focus b {
+  background: var(--raised);
 }
 .source-list {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(248px, 100%), 1fr));
   gap: 8px;
+  margin-top: 9px;
 }
 .web-links summary svg {
-  vertical-align: -0.2em;
-  margin-right: 6px;
+  margin-inline-end: 1px;
 }
 .web-links button {
   background: var(--field);
   border: 1px solid var(--rim);
-  padding: 11px;
+  border-radius: 15px;
+  padding: 11px 13px;
   gap: 9px;
   width: 100%;
   text-align: left;
@@ -99,7 +145,7 @@ span.web-searching svg {
 @media (prefers-reduced-motion: reduce) {
   .web-toggle,
   .web-toggle[aria-pressed='true'] svg:first-child,
-  .web-searching svg {
+  span.web-searching svg {
     animation: none;
     transition: none;
   }
