@@ -1,3 +1,5 @@
+import { useFollow } from './useFollow'
+import { captureMove } from './motion'
 import { useVoice } from './Voice'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
@@ -11,6 +13,7 @@ import {
   Eye,
   FilePenLine,
   Layers,
+  BookOpenText,
   Paperclip,
   SlidersHorizontal,
   Square,
@@ -20,7 +23,7 @@ import {
 import type { TimelineMessage, Update } from '../shared/ipc-contract'
 import type { Model, Message, Preview, Problem, Attachment, Send, Params } from '../shared/types'
 import { Bubble, FileChip } from './Transcript'
-import { StackArt } from './StackArt'
+import { ChatArt } from './StackArt'
 import { Dialog, Icon, Feedback, useT } from './ui'
 import { api, useWorkspace } from './workspace'
 import { useLeaveEditor } from './edits'
@@ -582,8 +585,14 @@ export function Conversation({
   const file = useRef<HTMLInputElement>(null)
   const timeline = useRef<VirtuosoHandle>(null)
   const latest = useRef(0)
-  const follow = useRef(true)
-  const [away, setAway] = useState(false)
+  const dock = useRef<ReturnType<typeof captureMove>>(undefined)
+  const reading = useFollow(update)
+  const [highlight, setHighlight] = useState<typeof target>(undefined)
+  useEffect(() => {
+    if (!highlight) return
+    const timer = setTimeout(() => setHighlight(undefined), 2400)
+    return () => clearTimeout(timer)
+  }, [highlight])
   const active = update?.requestId ?? request
   const streaming = useMemo(() => messages.some((m) => m.status === 'streaming'), [messages])
   const pending = useMemo(() => messages.find((m) => m.unsaved), [messages])
@@ -652,6 +661,9 @@ export function Conversation({
     () =>
       api.generation.onEvent((event) => {
         if (event.message.chatId === chat.id && event.message.status !== 'streaming') {
+          // The live overlay disappears on completion. Keep its final text visible
+          // until the authoritative timeline (including any save failure) arrives.
+          setMessages((rows) => rows.map((m) => (m.id === event.message.id ? event.message : m)))
           setRequest(undefined)
           reload()
         }
@@ -694,15 +706,26 @@ export function Conversation({
     }
     return { byId, siblings }
   }, [messages])
+  // The new leaf and the timeline arrive over separate IPC calls. Do not
+  // flash the welcome screen between two messages in an existing chat.
+  const displayed = useRef<string>(undefined)
   const chain = useMemo(() => {
     const result: Message[] = []
     let node = chat.leaf ? byId.get(chat.leaf) : undefined
+    if (chat.leaf && !node && displayed.current) node = byId.get(displayed.current)
     while (node && result.length < byId.size) {
       result.push(node)
       node = node.parentId ? byId.get(node.parentId) : undefined
     }
     return result.reverse()
   }, [chat.leaf, byId])
+  useLayoutEffect(() => {
+    displayed.current = chain.at(-1)?.id
+    if (chain.length && dock.current) {
+      dock.current()
+      dock.current = undefined
+    }
+  }, [chain])
   function branch(m: Message) {
     let leaf = m
     const descendants = new Map(messages.map((x) => [x.parentId, x]))
@@ -741,6 +764,8 @@ export function Conversation({
       } else void navigate()
     } else if (index >= 0) {
       visited.current = target
+      if (index < chain.length - 1) reading.pause()
+      setHighlight(target)
       timeline.current?.scrollToIndex({ index, align: 'center' })
     }
   }, [target, messages, chat.leaf, busy, extracting, editing])
@@ -748,6 +773,9 @@ export function Conversation({
     if (voice.active || busy || extracting || (!data.retryId && emptyDocument)) return
     submit(true)
     fail(undefined)
+    const move = !chain.length
+      ? captureMove([input.current?.closest<HTMLElement>('.compose-wrap') ?? null], 'y', input.current)
+      : undefined
     const result = await api.generation.start(data)
     if (result.ok) {
       setRequest(result.value.requestId)
@@ -756,7 +784,8 @@ export function Conversation({
         if (data.editId) edit(undefined)
         else attach([])
       }
-      follow.current = true
+      dock.current = move
+      reading.resume()
       await Promise.all([refresh(), reload()])
     } else if (result.error.kind === 'vision_confirmation') {
       confirm(
@@ -809,6 +838,12 @@ export function Conversation({
       : '≈ ' +
         total.toLocaleString(t('ru-RU', 'en-US')) +
         (preview?.limit ? ' / ' + preview.limit.toLocaleString(t('ru-RU', 'en-US')) : '')
+  const compactCount =
+    preview?.limit && total !== undefined
+      ? total > preview.limit
+        ? '>100%'
+        : Math.ceil((100 * total) / preview.limit) + '%'
+      : total?.toLocaleString(t('ru-RU', 'en-US'), { notation: 'compact' })
   const paramsLabel = t('Параметры чата', 'Chat parameters')
   const sendLabel = t('Отправить', 'Send')
   const enter = state.settings.send === 'enter'
@@ -847,24 +882,27 @@ export function Conversation({
           <ChevronDown />
         </button>
         <div className="row">
-          <select
-            aria-label={t('Пресет', 'Preset')}
-            title={preset?.name ?? t('Без пресета', 'No preset')}
-            value={chat.presetId ?? ''}
-            onChange={(e) =>
-              e.target.value === 'add'
-                ? setup('presets')
-                : saveChat({ presetId: e.target.value || undefined })
-            }
-          >
-            <option value="">{t('Без пресета', 'No preset')}</option>
-            {state.presets.map((x) => (
-              <option key={x.id} value={x.id}>
-                {x.name}
-              </option>
-            ))}
-            <option value="add">{t('Настроить…', 'Manage…')}</option>
-          </select>
+          <div className="chat-preset" data-selected={preset ? true : undefined}>
+            <BookOpenText aria-hidden />
+            <select
+              aria-label={t('Пресет', 'Preset')}
+              title={preset?.name ?? t('Без пресета', 'No preset')}
+              value={chat.presetId ?? ''}
+              onChange={(e) =>
+                e.target.value === 'add'
+                  ? setup('presets')
+                  : saveChat({ presetId: e.target.value || undefined })
+              }
+            >
+              <option value="">{t('Без пресета', 'No preset')}</option>
+              {state.presets.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.name}
+                </option>
+              ))}
+              <option value="add">{t('Настроить…', 'Manage…')}</option>
+            </select>
+          </div>
           <button
             data-testid="params"
             className={'context-control' + (over ? ' danger' : '')}
@@ -875,7 +913,9 @@ export function Conversation({
           >
             {count && (
               <span className="readout">
-                <span className="counter">{count}</span>
+                <span className="counter" data-compact={compactCount}>
+                  {count}
+                </span>
                 {preview?.limit && total !== undefined && (
                   <meter aria-hidden value={Math.min(preview.limit, total)} max={preview.limit} />
                 )}
@@ -894,19 +934,17 @@ export function Conversation({
           className="timeline"
           ref={timeline}
           data={chain}
-          initialTopMostItemIndex={{ index: chain.length - 1, align: 'end' }}
-          followOutput="auto"
-          atBottomStateChange={(atBottom) => {
-            follow.current = atBottom
-            setAway(!atBottom)
-          }}
-          totalListHeightChanged={() => {
-            if (follow.current) timeline.current?.scrollToIndex({ index: 'LAST', align: 'end' })
-          }}
+          // A multi-page user prompt is a poor estimate of every other row.
+          defaultItemHeight={128}
+          scrollerRef={reading.scrollerRef}
+          onWheel={reading.onWheel}
+          onScroll={reading.onScroll}
+          totalListHeightChanged={reading.followEnd}
           computeItemKey={(_, m) => m.id}
           itemContent={(_, m) => (
             <Bubble
               m={m.id === update?.message.id ? update.message : m}
+              highlighted={highlight?.messageId === m.id}
               siblings={siblings.get(m.parentId)!}
               branch={branch}
               busy={voice.active || busy || extracting || !!editing}
@@ -918,14 +956,15 @@ export function Conversation({
           )}
         />
       ) : null}
-      {away && chain.length > 0 && !loading && (
+      {reading.away && chain.length > 0 && !loading && (
         <div className="jump-anchor">
           <Icon
             label={t('К последнему сообщению', 'Jump to latest message')}
             data-testid="jump-latest"
+            data-unread={reading.unread || undefined}
+            aria-description={reading.unread ? t('Есть продолжение ответа', 'New response content') : undefined}
             onClick={() => {
-              follow.current = true
-              timeline.current?.scrollToIndex({ index: 'LAST', align: 'end' })
+              reading.resume()
               input.current?.focus({ preventScroll: true })
             }}
           >
@@ -936,7 +975,7 @@ export function Conversation({
       <section className={'compose-wrap' + (empty ? ' starting' : '')}>
         {empty && (
           <div className="empty-chat">
-            <StackArt />
+            <ChatArt />
             <h1>{model ? t('С чего начнём?', 'Where should we start?') : t('Новый чат', 'New chat')}</h1>
             {!model && (
               <button
@@ -1081,7 +1120,7 @@ export function Conversation({
               }
             }}
           />
-          <div className="row spread">
+          <div className="row spread compose-actions">
             <div className="row">
               <input
                 data-testid="attach"
@@ -1110,7 +1149,6 @@ export function Conversation({
                 disabled={submitting}
                 toggle={() => (searchEndpoint ? setWeb(undefined) : setWebDialog({}))}
               />
-              {voice.control}
               <Thinking locked={submitting} />
               {extracting && (
                 <button
@@ -1130,7 +1168,8 @@ export function Conversation({
                 </button>
               )}
             </div>
-            <div className="row">
+            <div className="row send-actions">
+              {voice.control}
               {active ? (
                 <Icon
                   className="primary icon"

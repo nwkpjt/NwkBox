@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type RefObject } from 'react'
 import { ArrowUpRight, Globe, X } from 'lucide-react'
 import type { SourceLink } from '../shared/types'
 import { builtInSearch, defaultSearch, validSearchEndpoint } from '../shared/search'
@@ -37,12 +37,10 @@ export function WebButton({
       onClick={toggle}
     >
       <Globe />
-      {endpoint && (
-        <>
-          {t('Поиск', 'Search')}
-          <X size={14} />
-        </>
-      )}
+      <span className="web-caption" aria-hidden>
+        {t('Поиск', 'Search')}
+        <X size={14} />
+      </span>
     </button>
   )
 }
@@ -169,14 +167,31 @@ export function WebDialog({
   )
 }
 
-export function Sources({ links }: { links: SourceLink[] }) {
+export function Sources({
+  links,
+  panel,
+}: {
+  links: SourceLink[]
+  panel: RefObject<HTMLDetailsElement | null>
+}) {
   const t = useT()
   const { check } = useWorkspace()
   return (
-    <details className="web-links" data-testid="web-sources">
+    <details
+      className="web-links"
+      data-testid="web-sources"
+      ref={panel}
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' || !e.currentTarget.open) return
+        e.preventDefault()
+        e.stopPropagation()
+        e.currentTarget.open = false
+        e.currentTarget.querySelector('summary')?.focus()
+      }}
+    >
       <summary>
         <Globe size={15} />
-        {t('Источники', 'Sources')} · {links.length}
+        {t('Источники', 'Sources')} <span className="source-count">{links.length}</span>
       </summary>
       <div className="source-list">
         {links.map(({ url, title }, i) => (

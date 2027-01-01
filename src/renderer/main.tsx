@@ -6,6 +6,7 @@ import { PanelLeftOpen, PlugZap, SquarePen } from 'lucide-react'
 import '@fontsource-variable/manrope'
 import './style.css'
 import './motion.css'
+import { captureMove } from './motion'
 import type { Chat, Problem, Settings } from '../shared/types'
 import type { Result, Snapshot, Update } from '../shared/ipc-contract'
 import { api, WorkspaceContext, type Tab } from './workspace'
@@ -28,13 +29,24 @@ function App() {
   const [narrow, setNarrow] = useState(compact.matches)
   const [collapsed, collapse] = useState(compact.matches)
   const overlay = narrow && !collapsed
+  function toggleHistory(hidden: boolean) {
+    const move =
+      !narrow && hidden !== collapsed
+        ? captureMove(
+            Array.from(document.querySelectorAll<HTMLElement>('.compose-wrap, .timeline, .topbar .model')),
+            'x',
+          )
+        : undefined
+    flushSync(() => collapse(hidden))
+    move?.()
+  }
   function showHistory() {
     // Move focus in the same event as the shortcut, before another key can arrive.
-    flushSync(() => collapse(false))
+    toggleHistory(false)
     document.getElementById('search')?.focus()
   }
   function hideHistory() {
-    flushSync(() => collapse(true))
+    toggleHistory(true)
     document.querySelector<HTMLButtonElement>('.expand')?.focus()
   }
   const writing = useRef(new Map<string, { text: string }>())
@@ -184,7 +196,7 @@ function App() {
       if (!(e.ctrlKey || e.metaKey) || (e.shiftKey && e.code !== 'KeyM') || e.altKey) return
       // The main view is inert behind compact history. Reveal it before focus
       // or a programmatic click, otherwise keyboard actions target hidden UI.
-      if (overlay && (e.code === 'KeyM' || e.code === 'KeyL')) flushSync(() => collapse(true))
+      if (overlay && (e.code === 'KeyM' || e.code === 'KeyL')) toggleHistory(true)
       const menu = document.querySelector<HTMLElement>('#thinking-menu:popover-open')
       if (menu && !e.shiftKey) menu.hidePopover()
       switch (e.code) {

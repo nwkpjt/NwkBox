@@ -13,6 +13,7 @@ import { docxFile, pdfFile } from '../fixtures/documents'
 const pageErrors: string[] = []
 const requests: Record<string, unknown>[] = []
 let emptyCatalog = false
+let appendReply: ((text: string, done?: boolean) => void) | undefined
 const queries: { query: string; authenticated: boolean }[] = []
 const server = createServer(async (req, res) => {
   if (req.url?.startsWith('/find/search?')) {
@@ -85,8 +86,18 @@ const server = createServer(async (req, res) => {
   }
   res.writeHead(200, { 'Content-Type': 'text/event-stream' })
   const send = (delta: object) => res.write('data: ' + JSON.stringify({ choices: [{ delta }] }) + '\n\n')
+  if (prompt === 'controlled stream') {
+    appendReply = (content, done) => {
+      send({ content })
+      if (done) res.end('data: [DONE]\n\n')
+    }
+    appendReply('**Start** [unfinished](https://example.org/)\n\n')
+    return
+  }
   send({ reasoning_content: 'Сравню варианты.' })
   send({ content: 'Сначала определим цель.' })
+  if (typeof prompt === 'string' && prompt.includes('Fixture version 42'))
+    send({ content: '\n\nRelease [1] and second source [2]. Missing [4]. array[1] and `[1]`.' })
   if (prompt === 'cancel') return
   if (prompt === 'timeout') send({ content: '\n\n$E=mc^2$\n\n```js\nconst project = 1\n```\n' })
   setTimeout(() => {
@@ -153,6 +164,7 @@ test.afterAll(() => {
 })
 test.beforeEach(() => {
   emptyCatalog = false
+  appendReply = undefined
   queries.length = 0
   requests.length = 0
   pageErrors.length = 0
@@ -433,6 +445,7 @@ test('desktop onboarding, streaming, persisted branches, IPC, files and recovery
   await page.locator('.hit:has(small)').focus()
   await page.keyboard.press('Enter')
   await expect(id('user').last()).toContainText('timeout')
+  await expect(id('user').last()).toHaveAttribute('data-highlight', 'true')
   await page.keyboard.press('Escape')
   await id('user').first().getByRole('button', { name: 'Next version' }).click()
   await expect(id('user').last()).toContainText('updated branch')
@@ -619,11 +632,41 @@ test('local symbol and lettering render in both themes and in About', async () =
   expect(pageErrors).toEqual([])
 })
 
+test('compact composer keeps chat controls in reach at 200% zoom', async () => {
+  await localChat()
+  await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0]
+    win.setSize(680, 500)
+    win.webContents.setZoomFactor(2)
+  })
+  await id('thinking').click()
+  await page.keyboard.press('End')
+  await page.keyboard.press('Enter')
+  await id('web-toggle').click()
+  await id('web-enable').click()
+  await expect(id('web-toggle')).toHaveAttribute('aria-pressed', 'true')
+  await id('composer').fill('Draft')
+  await expect(id('params').locator('.counter')).toHaveAttribute('data-compact', /%$/)
+  await expect(id('params')).toHaveAttribute('title', /Context .* \/ /)
+  await expect(page.locator('.topbar select')).toBeInViewport()
+  await expect.poll(() => page.locator('.topbar').evaluate((el) => el.clientHeight)).toBeLessThan(65)
+  const actions = page.locator('.compose-actions')
+  await expect.poll(() => actions.evaluate((el) => el.clientHeight)).toBeLessThan(46)
+  expect(await actions.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  for (const control of ['web-toggle', 'thinking', 'voice', 'send']) {
+    await expect(id(control)).toBeInViewport({ ratio: 1 })
+  }
+  expect(requests).toHaveLength(0)
+  expect(queries).toHaveLength(0)
+})
+
 test('chat motion follows the OS preference and keeps keyboard and screen reader feedback', async () => {
   await localChat()
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   const plate = page.locator('.stack-art .plate').first()
   await expect(plate).toHaveCSS('animation-name', 'unfold')
+  const trace = page.locator('.trace-light').first()
+  await expect(trace).toHaveCSS('animation-name', 'trace-arrive')
   await expect(id('send')).toHaveAccessibleName('Send')
   await expect(id('send')).toHaveAttribute('aria-keyshortcuts', 'Enter Control+Enter')
   await expect(id('thinking')).toHaveAccessibleName('Thinking · Auto')
@@ -643,6 +686,7 @@ test('chat motion follows the OS preference and keeps keyboard and screen reader
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await expect(drawer).toHaveCSS('animation-name', 'none')
   await expect(plate).toHaveCSS('animation-name', 'none')
+  await expect(trace).toHaveCSS('animation-name', 'none')
   await expect(page.locator('.composer')).toHaveCSS('transition-duration', '0s')
   await page.keyboard.press('Escape')
   await expect(id('params')).toBeFocused()
@@ -1319,13 +1363,29 @@ test('web search is per turn, private, cancellable and preserves branch sources 
   await expect(id('user')).toHaveText(new RegExp('What changed'))
   await expect(id('user')).not.toContainText('Fixture version')
   await expect(id('web-toggle')).toHaveAttribute('aria-pressed', 'false')
-  await id('web-sources').locator('summary').click()
+  const citations = page.locator('.citation')
+  const sources = id('web-sources').getByRole('button')
+  const summary = id('web-sources').locator('summary')
+  await expect(citations).toHaveCount(2)
+  await expect(citations.nth(1)).toHaveAccessibleName(/Chromium/)
+  await citations.nth(1).press('Enter')
+  await expect(sources.nth(1)).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(summary).toBeFocused()
+  await expect(id('web-sources')).not.toHaveAttribute('open')
+  await summary.click()
   await expect(id('web-sources').getByRole('button')).toHaveCount(2)
   await page.mouse.move(5, 5)
   await shot('web-search')
   await app.close()
   await launch()
   await expect(id('web-sources')).toContainText('Electron · Releases')
+  // Wait for both rows of the restored exchange before sending a keyboard event.
+  await expect(id('user')).toBeVisible()
+  await expect(page.locator('.citation').first()).toBeInViewport()
+  await page.locator('.citation').first().press('Space')
+  await expect(id('web-sources').getByRole('button').first()).toBeFocused()
+  await page.keyboard.press('Escape')
   await id('composer').fill('No search')
   await id('send').click()
   await expect(id('assistant')).toHaveCount(2)
@@ -1341,6 +1401,10 @@ test('web search is per turn, private, cancellable and preserves branch sources 
   }
   await ask('wait for search')
   await expect(id('web-searching')).toBeVisible()
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect(id('web-searching').locator('svg')).toHaveCSS('animation-name', 'none')
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await expect(id('web-searching').locator('svg')).toHaveCSS('animation-name', 'web-turn')
   await expect.poll(() => queries.length).toBe(2)
   await id('stop').click()
   await expect(id('assistant').last()).toContainText('Stopped')
@@ -1453,6 +1517,72 @@ test('empty refresh keeps the saved catalog and a failed search setting never en
   } finally {
     db.close()
   }
+})
+
+test('stream follows growth, respects a reader above the end and resumes on demand', async () => {
+  await localChat()
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.evaluate(() => {
+    const animate = Element.prototype.animate
+    Element.prototype.animate = function (frames, options) {
+      const result = animate.call(this, frames, options)
+      if (result.id) this.setAttribute('data-last-motion', result.id)
+      return result
+    }
+  })
+  await page.getByRole('button', { name: 'Collapse', exact: true }).click()
+  const wrap = page.locator('.compose-wrap')
+  await expect(wrap).toHaveAttribute('data-last-motion', 'chat-move-x')
+  await id('composer').fill('controlled stream')
+  await id('composer').press('Enter')
+  await expect(wrap).toHaveAttribute('data-last-motion', 'chat-move-y')
+  const reply = id('assistant')
+  await expect(reply.locator('strong')).toHaveText('Start')
+  await expect(reply.locator('a')).toHaveCount(0)
+  const list = page.locator('.timeline')
+  const remaining = () => list.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)
+  const lines = Array.from({ length: 34 }, (_, i) => 'Paragraph ' + i + '\n\n').join('')
+  appendReply!(lines)
+  await expect(reply).toContainText('Paragraph 33')
+  await expect.poll(remaining).toBeLessThanOrEqual(6)
+  await expect(id('jump-latest')).toHaveCount(0)
+  await list.evaluate((el) => (el.scrollTop = 90))
+  await expect(id('jump-latest')).toBeVisible()
+  await id('composer').fill('Unsent note')
+  appendReply!(lines + 'Still streaming')
+  await expect(id('jump-latest')).toHaveAttribute('data-unread', 'true')
+  const textBounds = await reply.locator('.prose').boundingBox()
+  const arrow = await id('jump-latest').boundingBox()
+  expect(arrow!.x).toBeGreaterThan(textBounds!.x + textBounds!.width)
+  await expect(reply).toContainText('Still streaming')
+  await expect.poll(remaining).toBeGreaterThan(1800)
+  expect(await list.evaluate((el) => el.scrollTop)).toBeCloseTo(90, 0)
+  async function zoom(factor: number) {
+    await app.evaluate(({ BrowserWindow }, value) => {
+      BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(value)
+    }, factor)
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBeLessThan(1000)
+  }
+  await zoom(1.5)
+  await expect(id('jump-latest')).toBeVisible()
+  await expect.poll(remaining).toBeGreaterThan(1000)
+  await id('jump-latest').press('Enter')
+  await expect.poll(remaining).toBeLessThanOrEqual(6)
+  await expect(id('composer')).toBeFocused()
+  await expect(id('composer')).toHaveValue('Unsent note')
+  appendReply!('\n\n' + lines + 'Finished', true)
+  await expect(reply).toContainText('Finished')
+  await expect(id('stop')).toHaveCount(0)
+  await expect.poll(remaining).toBeLessThanOrEqual(6)
+  await expect(reply.locator('a')).toHaveAttribute('href', 'https://example.org/')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.getByRole('button', { name: 'Show sidebar' }).click()
+  await expect(wrap).toHaveAttribute('data-last-motion', 'chat-move-y')
+  await zoom(2)
+  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBeLessThan(740)
+  await expect.poll(remaining).toBeLessThanOrEqual(6)
+  await expect(id('jump-latest')).toHaveCount(0)
+  expect(pageErrors).toEqual([])
 })
 
 test('jump to the latest message from history keeps the draft and keyboard focus', async () => {
