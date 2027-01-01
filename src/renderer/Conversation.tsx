@@ -1,3 +1,4 @@
+import { useFollow } from './useFollow'
 import { captureMove } from './motion'
 import { useVoice } from './Voice'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -585,40 +586,13 @@ export function Conversation({
   const timeline = useRef<VirtuosoHandle>(null)
   const latest = useRef(0)
   const dock = useRef<ReturnType<typeof captureMove>>(undefined)
-  const follow = useRef(true)
-  const resizing = useRef<number | undefined>(undefined)
-  useEffect(() => {
-    // Chromium can emit a scroll at the old offset between a zoom change and
-    // Virtuoso's new measurements. Preserve the reader's intent across that frame.
-    function resize() {
-      if (resizing.current !== undefined) cancelAnimationFrame(resizing.current)
-      resizing.current = requestAnimationFrame(() => {
-        resizing.current = undefined
-        if (follow.current) timeline.current?.scrollToIndex({ index: 'LAST', align: 'end' })
-      })
-    }
-    window.addEventListener('resize', resize)
-    return () => {
-      window.removeEventListener('resize', resize)
-      if (resizing.current !== undefined) cancelAnimationFrame(resizing.current)
-    }
-  }, [])
-  const [away, setAway] = useState(false)
-  const [unread, setUnread] = useState(false)
+  const reading = useFollow(update)
   const [highlight, setHighlight] = useState<typeof target>(undefined)
   useEffect(() => {
     if (!highlight) return
     const timer = setTimeout(() => setHighlight(undefined), 2400)
     return () => clearTimeout(timer)
   }, [highlight])
-  useEffect(() => {
-    if (update && !follow.current) setUnread(true)
-  }, [update])
-  function resume() {
-    follow.current = true
-    setAway(false)
-    setUnread(false)
-  }
   const active = update?.requestId ?? request
   const streaming = useMemo(() => messages.some((m) => m.status === 'streaming'), [messages])
   const pending = useMemo(() => messages.find((m) => m.unsaved), [messages])
@@ -790,7 +764,7 @@ export function Conversation({
       } else void navigate()
     } else if (index >= 0) {
       visited.current = target
-      if (index < chain.length - 1) follow.current = false
+      if (index < chain.length - 1) reading.pause()
       setHighlight(target)
       timeline.current?.scrollToIndex({ index, align: 'center' })
     }
@@ -811,7 +785,7 @@ export function Conversation({
         else attach([])
       }
       dock.current = move
-      resume()
+      reading.resume()
       await Promise.all([refresh(), reload()])
     } else if (result.error.kind === 'vision_confirmation') {
       confirm(
@@ -960,29 +934,10 @@ export function Conversation({
           className="timeline"
           ref={timeline}
           data={chain}
-          initialTopMostItemIndex={{ index: chain.length - 1, align: 'end' }}
-          followOutput={away ? false : () => follow.current}
-          atBottomThreshold={6}
-          onWheel={(e) => {
-            if (e.deltaY < 0 && e.currentTarget.scrollTop > 0) follow.current = false
-          }}
-          onScroll={({ currentTarget: el }) => {
-            // A taller response can change "at bottom" before a scroll happens.
-            // Only an actual move away from the end should detach the reader.
-            if (resizing.current !== undefined && follow.current) return
-            if (el.scrollHeight - el.scrollTop - el.clientHeight <= 6) resume()
-            else {
-              follow.current = false
-              setAway(true)
-            }
-          }}
-          atBottomStateChange={(bottom) => {
-            if (bottom) resume()
-            else if (!follow.current) setAway(true)
-          }}
-          totalListHeightChanged={() => {
-            if (follow.current) timeline.current?.scrollToIndex({ index: 'LAST', align: 'end' })
-          }}
+          scrollerRef={reading.scrollerRef}
+          onWheel={reading.onWheel}
+          onScroll={reading.onScroll}
+          totalListHeightChanged={reading.followEnd}
           computeItemKey={(_, m) => m.id}
           itemContent={(_, m) => (
             <Bubble
@@ -999,16 +954,15 @@ export function Conversation({
           )}
         />
       ) : null}
-      {away && chain.length > 0 && !loading && (
+      {reading.away && chain.length > 0 && !loading && (
         <div className="jump-anchor">
           <Icon
             label={t('К последнему сообщению', 'Jump to latest message')}
             data-testid="jump-latest"
-            data-unread={unread || undefined}
-            aria-description={unread ? t('Есть продолжение ответа', 'New response content') : undefined}
+            data-unread={reading.unread || undefined}
+            aria-description={reading.unread ? t('Есть продолжение ответа', 'New response content') : undefined}
             onClick={() => {
-              resume()
-              timeline.current?.scrollToIndex({ index: 'LAST', align: 'end' })
+              reading.resume()
               input.current?.focus({ preventScroll: true })
             }}
           >

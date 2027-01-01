@@ -1380,7 +1380,7 @@ test('web search is per turn, private, cancellable and preserves branch sources 
   await app.close()
   await launch()
   await expect(id('web-sources')).toContainText('Electron · Releases')
-  // Virtuoso first mounts just the last reply for measurement, then restores the entire exchange.
+  // Wait for both rows of the restored exchange before sending a keyboard event.
   await expect(id('user')).toBeVisible()
   await expect(page.locator('.citation').first()).toBeInViewport()
   await page.locator('.citation').first().press('Space')
