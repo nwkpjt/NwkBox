@@ -4,6 +4,8 @@
 
 В [ветке codex/chat-visuals](https://github.com/nwkpjt/NwkBox/tree/codex/chat-visuals) от `cd484f1` обновлены [новый чат](screenshots/empty.png), [панель ввода](screenshots/chat.png) и [переход от номера к источнику](screenshots/sources.png). Короткие анимации учитывают системную настройку движения. Индикатор записи использует уже полученные аудиоданные. Схема базы и формат запросов сохранены.
 
+Если прокрутить чат вверх во время генерации, [точка на стрелке вниз](screenshots/reading.png) сообщит о новом тексте. Переход из поиска выделяет [найденную реплику](screenshots/history-hit.png) на 2,4 секунды. При первой отправке и сворачивании истории интерфейс анимирует фактическое смещение элементов. Системная настройка уменьшенного движения отключает эти переходы.
+
 ## История первой беты
 
 Исходная база разработки — [feature/nwkbox-desktop](https://github.com/nwkpjt/NwkBox/tree/feature/nwkbox-desktop) на `ac4ed9e`, совпадает с [опубликованной бетой](https://github.com/nwkpjt/NwkBox/releases/tag/v1.0.0-beta.1). До переноса исходников Electron в [PR №2](https://github.com/nwkpjt/NwkBox/pull/2) ветка `main` на `8891cc6` содержала начальную документацию и отдельный сценарий публикации.
