@@ -934,6 +934,8 @@ export function Conversation({
           className="timeline"
           ref={timeline}
           data={chain}
+          // A multi-page user prompt is a poor estimate of every other row.
+          defaultItemHeight={128}
           scrollerRef={reading.scrollerRef}
           onWheel={reading.onWheel}
           onScroll={reading.onScroll}

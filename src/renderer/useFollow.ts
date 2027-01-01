@@ -2,6 +2,10 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { UIEvent, WheelEvent } from 'react'
 import type { Update } from '../shared/ipc-contract'
 
+function position(el: HTMLElement) {
+  return { top: el.scrollTop, width: el.clientWidth, height: el.clientHeight, extent: el.scrollHeight }
+}
+
 // An index-based jump can retry after the next measurement, even if the user
 // has since scrolled up. Use the real scroll range for following a live reply.
 export function useFollow(update?: Update) {
@@ -10,7 +14,7 @@ export function useFollow(update?: Update) {
   const [unread, setUnread] = useState(false)
   const following = useRef(true)
   const frame = useRef<number | undefined>(undefined)
-  const bottom = useRef({ top: 0, width: 0, height: 0 })
+  const bottom = useRef<ReturnType<typeof position>>(undefined)
 
   const scrollerRef = useCallback((node: HTMLElement | Window | null) => {
     setViewport(node instanceof HTMLElement ? node : null)
@@ -21,7 +25,7 @@ export function useFollow(update?: Update) {
       frame.current = undefined
       if (!following.current) return
       viewport.scrollTop = viewport.scrollHeight
-      bottom.current = { top: viewport.scrollTop, width: viewport.clientWidth, height: viewport.clientHeight }
+      bottom.current = position(viewport)
     })
   }, [viewport])
   useLayoutEffect(() => {
@@ -48,19 +52,24 @@ export function useFollow(update?: Update) {
     following.current = false
   }
   function onWheel(e: WheelEvent<HTMLElement>) {
-    if (e.deltaY < 0 && e.currentTarget.scrollTop > 0) pause()
+    if (!e.ctrlKey && e.deltaY < 0 && e.currentTarget.scrollTop > 0) pause()
   }
   function onScroll({ currentTarget: el }: UIEvent<HTMLElement>) {
     const last = bottom.current
-    if (el.scrollHeight - el.scrollTop - el.clientHeight <= 6) {
-      bottom.current = { top: el.scrollTop, width: el.clientWidth, height: el.clientHeight }
+    const current = position(el)
+    if (current.extent - current.top - current.height <= 6) {
+      bottom.current = current
       if (!following.current) resume()
       return
     }
-    // Zoom can emit a scroll at the old offset before the new rows are
-    // measured. A growing answer also changes the range without a user scroll.
-    const resized = last.width !== el.clientWidth || last.height !== el.clientHeight
-    if (following.current && (resized || el.scrollTop >= last.top)) {
+    // Zoom changes the viewport. Replacing the list's estimated row heights
+    // can also clamp scrollTop before the final answer has been measured.
+    const remeasured =
+      !last ||
+      current.width !== last.width ||
+      current.height !== last.height ||
+      current.extent !== last.extent
+    if (following.current && (remeasured || current.top >= last.top)) {
       followEnd()
       return
     }
